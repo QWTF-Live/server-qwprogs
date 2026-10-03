@@ -123,6 +123,8 @@ static void Phys_Impact(entity e, float dt, float phys_flags) {
 void PM_AddGrenadeExplosion(float itime, entity ent);
 
 static void Phys_Expired(entity e, float phys_flags) {
+    if (e.voided)
+        return;
     e.voided = TRUE;
     if (e.phys_sim_voided_at)  // Only one of sim or !sim
         return;

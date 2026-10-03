@@ -2044,6 +2044,10 @@ static void RunDeadMovement(float endframe) {
         // input, as the server does for the dead player.
         input_buttons = 0;
         input_movevalues = '0 0 0';
+        // PlayerDeathThink, from PreThink once per command: a grounded corpse
+        // past the dying animation slows.
+        if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
+            Corpse_Slow(ent);
         PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), TRUE);
         pm.interp_t += step;
         pm.seq++;

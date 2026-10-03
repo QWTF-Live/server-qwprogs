@@ -2534,16 +2534,8 @@ void () CheckRules = {
 };
 
 void () PlayerDeathThink = {
-    local float forward;
-
-    if (self.flags & FL_ONGROUND) {
-        forward = vlen(self.velocity);
-        forward = forward - 20;
-        if (forward <= 0)
-            self.velocity = '0 0 0';
-        else
-            self.velocity = forward * normalize(self.velocity);
-    }
+    if (self.flags & FL_ONGROUND)
+        Corpse_Slow(self);
     if (self.deadflag == DEAD_DEAD) {
         if (self.button2 || self.button1 || self.button0)
             return;

@@ -339,3 +339,13 @@ float Build_CheckArea(entity obj, entity builder) {
     return r <= 0 ? 0 : 1;
 }
 #endif
+
+// PlayerDeathThink's slowing of a grounded corpse past the dying animation,
+// shared so the replay's float expression is the server's to the bit.
+void Corpse_Slow(entity e) {
+    float speed = vlen(e.velocity) - 20;
+    if (speed <= 0)
+        e.velocity = '0 0 0';
+    else
+        e.velocity = speed * normalize(e.velocity);
+}

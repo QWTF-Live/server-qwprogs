@@ -295,6 +295,7 @@ struct predict_tf_state {
     float weaponframe;
 
     float attack_finished;
+    float super_damage_finished;
     float client_nextthink;
     float client_thinkindex;
 
@@ -628,7 +629,7 @@ static float Prediction_ChangedMask(entity player, entity src) {
     M3(FOWP_CONCFINISH, conc_finished, conc_amp, conc_cap_time);
     M1(FOWP_MOVETYPE, movetype);
     M1(FOWP_WF, weaponframe);
-    M1(FOWP_AF, attack_finished);
+    M2(FOWP_AF, attack_finished, super_damage_finished);
     M2(FOWP_THINK, client_nextthink, client_thinkindex);
     M4(FOWP_CLIP, clip_fired[0], clip_fired[1], clip_fired[2], clip_fired[3]);
     M2(FOWP_RELOAD, reload_started, reload_finished);
@@ -1006,6 +1007,8 @@ void TFL_RecvPredictState() {
 
     if (mask & FOWP_AF) {
         COMM(Float, attack_finished);
+        // Both expiries are levels and share the existing periodic refresh.
+        COMM(Float, super_damage_finished);
     }
 
     if (mask & FOWP_CLIP) {

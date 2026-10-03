@@ -1040,6 +1040,12 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     b.flags = nudge->blast.flags;
     b.slack = NudgeExplosionEps();
     b.back = back;   // measure at the due instant, not the command end
+    // The server's own-projectile push is recalculated in the due command,
+    // so quad can expire during flight. Use the same command clock rather
+    // than the current pickup bit or a flag captured when the shot fired.
+    if ((b.flags & KF_SELF) && pstate_server.super_damage_finished >
+        pm.interp_t + input_timelength)
+        b.flags |= KF_QUAD;
 
     float points = Knock_Points(&b, ent);
     if (!points)

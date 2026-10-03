@@ -27,6 +27,11 @@ struct PMD_Entry {
     float seq;
     vector pre_org;   // where this command's move started
     vector org, vel;
+    // Preserve the earliest completed simulation too. Later replays can learn
+    // about a push and overwrite the error before its server record arrives.
+    // This includes cache construction; it is not a record of rendered views.
+    vector first_org, first_vel;
+    float first_onground, first_waterlevel, first_msec;
     float onground, waterlevel;
     float buttons, msec;
     vector move;
@@ -46,6 +51,11 @@ struct PMD_Entry {
 };
 
 static PMD_Entry pmd_journal[PMD_NJOURNAL];
+
+// Keep journal indexing in one helper. The size is a power of two.
+static PMD_Entry* PMD_EntryFor(float seq) {
+    return &pmd_journal[(int)seq & (int)(PMD_NJOURNAL - 1)];
+}
 static float pmd_events;        // accumulating for the frame being predicted
 static vector pmd_impulse;
 static float pmd_dmg;
@@ -66,6 +76,98 @@ static float pmd_seen;          // said so once, when the first record matched
 // never trip a threshold but decide things like which frame a landing falls on.
 static float pmd_sumpos, pmd_maxpos, pmd_sumvel, pmd_maxvel;
 static float pmd_stepdiff, pmd_summsec, pmd_maxmsec;
+static float pmd_firstbad, pmd_firstpos, pmd_firstvel;
+
+// The completed command boundary actually used to start the pending camera
+// move. This is captured only by PM_UpdateView, after weapon prediction, and
+// committed after renderscene. Cache and error replays never write it.
+// The pending command's endpoint and final eye are kept alongside it, but
+// cannot be compared to a completed server command: its inputs can still change.
+struct PMD_View {
+    float used, seq, spawn_gen;
+    vector org, vel;
+    float onground, waterlevel, riding;
+    vector pending_org, pending_vel, eye;
+    float pending_msec;
+};
+static PMD_View pmd_views[PMD_NJOURNAL];
+static PMD_View pmd_view;
+float pmd_viewpass;
+static float pmd_viewmatched, pmd_viewbad, pmd_viewpos, pmd_viewvel;
+static float pmd_viewmissing, pmd_viewrides, pmd_viewframes;
+
+static PMD_View* PMD_ViewFor(float seq) {
+    return &pmd_views[(int)seq & (int)(PMD_NJOURNAL - 1)];
+}
+
+void PMD_BeginView() {
+    pmd_view.used = FALSE;
+    pmd_viewpass = CVARF(fopm_debug) != 0;
+}
+
+void PMD_ViewBase(float seq, vector org, vector vel, float onground,
+                  float waterlevel, float riding) {
+    if (!pmd_viewpass || pmd_norecord || seq <= servercommandframe)
+        return;   // no prediction before the acknowledged state
+    pmd_view.used = TRUE;
+    pmd_view.seq = seq;
+    pmd_view.spawn_gen = game_state.spawn_gen;
+    pmd_view.org = org;
+    pmd_view.vel = vel;
+    pmd_view.onground = onground;
+    pmd_view.waterlevel = waterlevel;
+    pmd_view.riding = riding;
+}
+
+void PMD_EndView(vector org, vector vel, float msec) {
+    pmd_viewpass = FALSE;
+    if (!pmd_view.used)
+        return;
+    pmd_view.pending_org = org;
+    pmd_view.pending_vel = vel;
+    pmd_view.pending_msec = msec;
+}
+
+void PMD_RenderView() {
+    if (!pmd_view.used || !CVARF(fopm_debug))
+        return;
+    pmd_view.eye = getviewprop(VF_ORIGIN);
+    pmd_viewframes++;
+    PMD_View* v = PMD_ViewFor(pmd_view.seq);
+    if (!v->used || v->seq != pmd_view.seq || v->spawn_gen != pmd_view.spawn_gen)
+        *v = pmd_view;   // preserve the first view even if later replays improve it
+    pmd_view.used = FALSE;
+}
+
+static void PMD_MatchView(float seq, vector org, vector vel, float onground,
+                          float waterlevel, float spawn_gen) {
+    PMD_View* v = PMD_ViewFor(seq);
+    if (!v->used || v->seq != seq || v->spawn_gen != spawn_gen) {
+        // Only the completed command used by a render receives a view base;
+        // intervening commands normally have no render sample to compare.
+        pmd_viewmissing++;
+        return;
+    }
+    // The camera base includes pusher carry; the server journal is before
+    // that frame's pusher physics. These positions are not at the same phase.
+    if (v->riding) {
+        pmd_viewrides++;
+        return;
+    }
+    float pos = vlen(v->org - org), speed = vlen(v->vel - vel);
+    float bad = !(pos <= CVARF(fopmd_poserr)) || !(speed <= CVARF(fopmd_velerr)) ||
+        v->onground != onground || v->waterlevel != waterlevel;
+    pmd_viewmatched++;
+    pmd_viewbad += bad;
+    pmd_viewpos = max(pmd_viewpos, pos);
+    pmd_viewvel = max(pmd_viewvel, speed);
+    if (bad && CVARF(fopm_debug)) {
+        printf("pmd view %i MISS dpos=%.3f dvel=%.2f base=%v vel=%v\n",
+               (int)seq, pos, speed, v->org, v->vel);
+        printf("    pending seq=%i %.0fms org=%v vel=%v eye=%v\n",
+               (int)(seq + 1), v->pending_msec, v->pending_org, v->pending_vel, v->eye);
+    }
+}
 
 string PMD_EventNames(float bits) {
     string s = "";
@@ -104,7 +206,7 @@ void PMD_Record(float seq, vector pre_org, vector org, vector vel, float ongroun
     // The state transitions are read back off the previous frame rather than
     // reported as they happen: they are detected once per client frame, well
     // after the frames they belong to have been replayed.
-    PMD_Entry* prev = &pmd_journal[(seq - 1 + PMD_NJOURNAL) % PMD_NJOURNAL];
+    PMD_Entry* prev = PMD_EntryFor(seq - 1);
     if (prev->used && prev->seq == seq - 1) {
         if (prev->onground && !onground)
             pmd_events |= PMDE_JUMP;
@@ -114,7 +216,14 @@ void PMD_Record(float seq, vector pre_org, vector org, vector vel, float ongroun
             pmd_events |= PMDE_WATER;
     }
 
-    PMD_Entry* e = &pmd_journal[seq % PMD_NJOURNAL];
+    PMD_Entry* e = PMD_EntryFor(seq);
+    if (!e->used || e->seq != seq || e->spawn_gen != game_state.spawn_gen) {
+        e->first_org = org;
+        e->first_vel = vel;
+        e->first_onground = onground;
+        e->first_waterlevel = waterlevel;
+        e->first_msec = input_timelength * 1000;
+    }
     e->used = TRUE;
     e->seq = seq;
     e->pre_org = pre_org;
@@ -141,7 +250,7 @@ void PMD_Record(float seq, vector pre_org, vector org, vector vel, float ongroun
 static void PMD_Context(float seq) {
     if (seq < 0)
         return;   // asked for run-up from before the first frame of the session
-    PMD_Entry* e = &pmd_journal[seq % PMD_NJOURNAL];
+    PMD_Entry* e = PMD_EntryFor(seq);
     if (!e->used || e->seq != seq)
         return;
     printf("    %i %s d=%.2f/%.1f og=%i wl=%i",
@@ -154,6 +263,12 @@ static void PMD_Context(float seq) {
 
 void PMD_Reset() {
     pmd_matched = pmd_bad = 0;
+    pmd_firstbad = pmd_firstpos = pmd_firstvel = 0;
+    pmd_viewmatched = pmd_viewbad = pmd_viewpos = pmd_viewvel = 0;
+    pmd_viewmissing = pmd_viewrides = pmd_viewframes = 0;
+    pmd_view.used = FALSE;
+    for (float j = 0; j < PMD_NJOURNAL; j++)
+        PMD_ViewFor(j)->used = FALSE;
     pmd_worstpos = pmd_worstvel = pmd_worstseq = 0;
     pmd_causeless = 0;
     pmd_sumpos = pmd_maxpos = pmd_sumvel = pmd_maxvel = 0;
@@ -166,7 +281,8 @@ void PMD_Reset() {
 void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float onground,
                       float waterlevel, float events, vector impulse, float dmg,
                       float spawn_gen, float msec) {
-    PMD_Entry* e = &pmd_journal[seq % PMD_NJOURNAL];
+    PMD_MatchView(seq, org, vel, onground, waterlevel, spawn_gen);
+    PMD_Entry* e = PMD_EntryFor(seq);
     if (!e->used || e->seq != seq)
         return;   // predicted too long ago, or never predicted
     if (e->spawn_gen != spawn_gen)
@@ -175,18 +291,19 @@ void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float o
     vector dp = e->org - org;
     vector dv = e->vel - vel;
     float pos = vlen(dp), vel_d = vlen(dv);
-    float bad = pos > CVARF(fopmd_poserr) || vel_d > CVARF(fopmd_velerr) ||
+    // NaN errors must fail too: a greater-than comparison silently accepts them.
+    float bad = !(pos <= CVARF(fopmd_poserr)) || !(vel_d <= CVARF(fopmd_velerr)) ||
                 e->onground != onground || e->waterlevel != waterlevel;
 
     // Integrating the same inputs over different steps is the one difference
     // that makes and unmakes itself every frame without ever accumulating.
     float dmsec = e->msec - msec;
-    if (fabs(dmsec) > 0.01)
+    if (!(fabs(dmsec) <= 0.01))
         bad = TRUE;
 
     // How much of this frame's difference is new.  A frame that introduces one
     // is where the fault is; the frames after it are carrying it.
-    PMD_Entry* before = &pmd_journal[(seq - 1 + PMD_NJOURNAL) % PMD_NJOURNAL];
+    PMD_Entry* before = PMD_EntryFor(seq - 1);
     float onset = FALSE;
     if (before->used && before->seq == seq - 1 && before->matched) {
         if (fabs(pos - before->sv_dpos) > CVARF(fopmd_posstep) ||
@@ -201,6 +318,14 @@ void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float o
     e->sv_dvel = vel_d;
     e->sv_events = events;
 
+    float first_pos = vlen(e->first_org - org);
+    float first_vel = vlen(e->first_vel - vel);
+    if (!(first_pos <= CVARF(fopmd_poserr)) || !(first_vel <= CVARF(fopmd_velerr)) ||
+        e->first_onground != onground || e->first_waterlevel != waterlevel ||
+        !(fabs(e->first_msec - msec) <= 0.01))
+        pmd_firstbad++;
+    pmd_firstpos = max(pmd_firstpos, first_pos);
+    pmd_firstvel = max(pmd_firstvel, first_vel);
     pmd_matched++;
     if (!pmd_seen && CVARF(fopm_debug)) {
         pmd_seen = TRUE;
@@ -263,7 +388,7 @@ void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float o
     // either a real mispredict or two entries written in passes that did not
     // carry the same pushes; these two numbers are the difference.
     {
-        PMD_Entry* pe = &pmd_journal[(seq - 1 + PMD_NJOURNAL) % PMD_NJOURNAL];
+        PMD_Entry* pe = PMD_EntryFor(seq - 1);
         if (pe->used && pe->seq == seq - 1)
             printf("    pass this=[ccf=%i sig=%i] prev=[ccf=%i sig=%i]\n",
                    (int)e->wrote_ccf, (int)e->wrote_sig,
@@ -276,7 +401,7 @@ void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float o
     // The run-up, but only at the start of a run of bad frames: once it has
     // gone wrong the following frames are usually the same divergence being
     // carried forward, and their context is the frames already printed.
-    PMD_Entry* prev = &pmd_journal[(seq - 1 + PMD_NJOURNAL) % PMD_NJOURNAL];
+    PMD_Entry* prev = PMD_EntryFor(seq - 1);
     if (bad && !(prev->used && prev->seq == seq - 1 && prev->matched && prev->bad)) {
         float n = CVARF(fopmd_context);
         if (n > PMD_NJOURNAL - 2)
@@ -297,6 +422,12 @@ void PMD_Dump() {
            pmd_worstpos, (int)pmd_worstseq, pmd_worstvel);
     printf("  steady state: pos mean %.3fu max %.3fu | vel mean %.2f max %.2f\n",
            pmd_sumpos / pmd_matched, pmd_maxpos, pmd_sumvel / pmd_matched, pmd_maxvel);
+    printf("  first completed replay: %i frames over thresholds | pos max %.3fu | vel max %.2f\n",
+           (int)pmd_firstbad, pmd_firstpos, pmd_firstvel);
+    printf("  first view base: %i matched, %i over thresholds | pos max %.3fu | vel max %.2f\n",
+           (int)pmd_viewmatched, (int)pmd_viewbad, pmd_viewpos, pmd_viewvel);
+    printf("  view coverage: %i render samples, %i commands with no retained render sample, %i pusher records excluded\n",
+           (int)pmd_viewframes, (int)pmd_viewmissing, (int)pmd_viewrides);
     printf("  step: mean %.4fms max %.4fms, %i frames over 0.01ms\n",
            pmd_summsec / pmd_matched, pmd_maxmsec, (int)pmd_stepdiff);
     string seen = "";

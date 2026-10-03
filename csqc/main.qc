@@ -393,6 +393,8 @@ noref void(float width, float height, float menushown) CSQC_UpdateView = {
     PM_SmoothProbe(PM_ViewOrigin());
 
     renderscene();
+    if (PM_Enabled())
+        PMD_RenderView();
 
     //FO_CussCrosshair(width, height);
 

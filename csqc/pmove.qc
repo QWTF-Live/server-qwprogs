@@ -2003,6 +2003,15 @@ static float PM_CommandStep() {
 // sequence still advances (reconciliation expects pm.seq to reach endframe)
 // but run no physics, so the predicted origin stays put instead of walking off
 // and being yanked back by error correction.
+static void PM_RecordViewBase() {
+    if (!pmd_viewpass || pm.seq != clientcommandframe)
+        return;
+    float fluid;
+    PMD_ViewBase(pm.seq - 1, pm.ent.origin, pm.ent.velocity,
+                 (pm.ent.flags & FL_ONGROUND) ? 1 : 0,
+                 PM_GetWaterLevel(pm.ent.origin, &fluid), pm.riding);
+}
+
 static void RunFrozenMovement(float endframe) {
     entity ent = pm.ent;
     vector held_angles = input_angles, held_movevalues = input_movevalues;
@@ -2013,6 +2022,7 @@ static void RunFrozenMovement(float endframe) {
     while (pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
+        PM_RecordViewBase();
         pm.interp_t += PM_CommandStep();
         pm.seq++;
     }
@@ -2042,7 +2052,9 @@ static void RunDeadMovement(float endframe) {
     while (pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
+        PM_RecordViewBase();
         float step = PM_CommandStep(), duration = input_timelength;
+        vector moved_from = ent.origin;
         // Fetch the recorded duration while suppressing movement and jump
         // input, as the server does for the dead player.
         input_buttons = 0;
@@ -2052,6 +2064,12 @@ static void RunDeadMovement(float endframe) {
         if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
             Corpse_Slow(ent);
         PM_RunQCMove(ent, floor(duration * 1000 + 0.5), TRUE);
+        if (pm.seq != clientcommandframe) {
+            float fluid;
+            PMD_Record(pm.seq, moved_from, ent.origin, ent.velocity,
+                       (ent.flags & FL_ONGROUND) ? 1 : 0,
+                       PM_GetWaterLevel(ent.origin, &fluid), nudge_sig);
+        }
         pm.interp_t += step;
         pm.seq++;
     }
@@ -2113,6 +2131,8 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
     while (pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
+
+        PM_RecordViewBase();
 
         // The chain is an estimate of the world clock, and the server corrects
         // it as it wanders.  A correction is announced before the command it
@@ -3013,7 +3033,9 @@ vector PM_ViewOrigin() {
 }
 
 void PM_UpdateView() {
+    PMD_BeginView();
     PM_UpdateLocalMovement();
+    PMD_EndView(pm.ent.origin, pm.ent.velocity, input_timelength * 1000);
     setviewprop(VF_ORIGIN, pm.vieworg);
     setviewprop(VF_ANGLES, view_angles);
 

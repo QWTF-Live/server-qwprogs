@@ -75,7 +75,7 @@ float ghost_command;   // the command being run is the death ghost's: a shot it 
 .float cmd_clock;
 .float cmd_clock_k;              // number of (re)anchors to real time, for the trace
 .float cmd_clock_last;           // for monotonicity
-.float cmd_len;                 // this player's last command length, for scheduling around their chain
+.float cmd_len;                 // the command's length
 // Stamp clock: the wire stamp chained by msec instead of read raw.  The raw
 // stamp steps by the client's servo'd clock (+-4ms a frame) so the client
 // can't rebuild it from its own frame lengths; this one it can, exactly.

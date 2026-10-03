@@ -2814,6 +2814,7 @@ const float CMD_CLOCK_LEAD_MAX = SERVER_FRAME_DT / 2;
 const float CMD_CLOCK_LEAD_WINDOW = 0.25;
 
 static void CmdClock_Update() {
+    self.cmd_len = input_timelength;
     if (!tf_config.cmd_time || input_timelength <= 0) {
         self.cmd_clock = 0;
         self.cmd_clock_last = 0;
@@ -2844,7 +2845,6 @@ static void CmdClock_Update() {
     }
     self.cmd_clock = clk;
     self.cmd_clock_last = clk;
-    self.cmd_len = input_timelength;
 
     // The chain is an estimate of the world clock, shared with the client.  It
     // advances by each command's own length while the world advances by real
@@ -3388,6 +3388,7 @@ static void Ghost_Carry(entity from, entity to) {
     to.movement = from.movement;
     to.cmd_servertime = from.cmd_servertime;
     to.cmd_sequence = from.cmd_sequence;
+    to.cmd_len = from.cmd_len;
     to.cmd_acked_time = from.cmd_acked_time;
     to.cmd_clock = from.cmd_clock;
     to.cmd_clock_k = from.cmd_clock_k;

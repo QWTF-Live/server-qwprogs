@@ -955,6 +955,17 @@ struct KnockBlast {
 // the same command for the blast with nothing sent per grenade.
 const float GREN_FUSE = 3 + 0.8;
 
+#ifdef SSQC
+float RealTime();   // ssqc/antilag.qc: real time even inside the command warp
+
+// The length of the target's own command.  input_timelength is that of the
+// command being run, and only its last step where the engine split one; a
+// target that has run no command keeps the caller's.
+float Knock_CommandLength(entity targ) {
+    return targ.cmd_len > 0 ? targ.cmd_len : input_timelength;
+}
+#endif
+
 // Where every stage measures the target from.  Measuring from the origin puts
 // it four units out, which near the edge of the radius is the difference
 // between a push and nothing.
@@ -969,10 +980,6 @@ const float GREN_FUSE = 3 + 0.8;
 // the curvature over one command, about a tenth of a unit, instead of the whole
 // of the travel.
 //
-#ifdef SSQC
-float RealTime();   // ssqc/antilag.qc: real time even inside the command warp
-#endif
-
 // The instant is a command edge, not a point inside a command: the push lands
 // at the end of the command whose window covers the due, and that edge is what
 // both sides have a real position for.  The client's replay produces it; the
@@ -990,8 +997,9 @@ vector Knock_Org(KnockBlast* b, entity targ) {
     // Per player on purpose.  Each victim's edge is their own command, and one
     // rewind of the world to a single instant cannot be right for all of them
     // once their clocks have drifted apart.
-    if (b->back >= input_timelength && input_timelength > 0) {
-        float behind = floor(b->back / input_timelength) * input_timelength;
+    float duration = Knock_CommandLength(targ);
+    if (b->back >= duration && duration > 0) {
+        float behind = floor(b->back / duration) * duration;
         vector at = laggedorigin(targ, RealTime() - behind);
         if (at != '0 0 0')
             return at + (targ.mins + targ.maxs) * 0.5;
@@ -1046,7 +1054,12 @@ void Knock_Trace(KnockBlast* b, entity targ, float seq, float clk, float due,
     // rare enough to wait a long time for; near misses are not, and the slack
     // distribution gives the rate without one having to happen.
     float edge = (clk - due) * 1000;
-    float slack = min(edge, input_timelength * 1000 - edge);
+#ifdef SSQC
+    float duration = Knock_CommandLength(targ);
+#else
+    float duration = input_timelength;
+#endif
+    float slack = min(edge, duration * 1000 - edge);
     rj_trace("%s%.0f: knock f=%.0f seq=%.0f clk=%.5f due=%.5f",
              side, inst, frame, seq, clk, due);
     rj_trace(" edge=%+.2fms slack=%.2fms", edge, slack);

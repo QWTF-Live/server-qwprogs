@@ -1276,7 +1276,8 @@ entity Knock_Defer(entity targ, vector src, float kind) {
 const float KNOCK_CATCHUP_MAX = 96;
 
 static void Knock_CatchUp(entity targ, vector knock, float back, float mine) {
-    if (input_timelength <= 0 || back < input_timelength)
+    float duration = Knock_CommandLength(targ);
+    if (duration <= 0 || back < duration)
         return;   // inside the command the push was due on: nothing to make up
     // Only for a victim who has already applied the push: the step makes up
     // the travel between their prediction and this late release.  A client
@@ -1294,7 +1295,7 @@ static void Knock_CatchUp(entity targ, vector knock, float back, float mine) {
     // a rocket whose due was 120 ms out took 54 units in the wrong direction
     // before the anchor it came from was fixed.  Genuine lateness is a burst,
     // which is a handful of commands.
-    float behind = min(floor(back / input_timelength), 3) * input_timelength;
+    float behind = min(floor(back / duration), 3) * duration;
     vector step = knock * behind;
     if (vlen(step) > KNOCK_CATCHUP_MAX)
         step = normalize(step) * KNOCK_CATCHUP_MAX;

@@ -1064,9 +1064,13 @@ void PlayerGren_Blast() {
     // cmd_clock, which is where Knock_Defer reads it.
     time = g.fpp.expires_at;
     cmd_real_time = 0;
+    // Commands run before projectile physics. Finish its flight to the fuse
+    // before using its blast point, as the client's expiry simulation does.
+    Phys_Advance(g, g.fpp.expires_at, PHYSF_CONSUME_ALL);
     rj_trace("S: gren-blast t=%.4f cmd=%.4f seq=%.0f\n",
              time, g.blast_cmd_due, held.cmd_sequence);
-    FO_T_GrenExplode();
+    if (!g.voided)
+        FO_T_GrenExplode();
     time = held_time;
     cmd_real_time = held_real;
     self = held;

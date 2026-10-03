@@ -36,6 +36,7 @@ static void Phys_Impact(entity e, float dt, float phys_flags) {
         return;
 
     if (pointcontents(e.origin) == CONTENT_SKY) {
+        e.voided = TRUE;
         dremove_sent(e);
         return;
     }

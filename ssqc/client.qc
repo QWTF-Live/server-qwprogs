@@ -4398,7 +4398,6 @@ void AL_Refresh();
 
 void EndFrame() {
     ClientsFlagUpdate(world);
-    PP_SendRides();
     AL_Refresh();
 }
 

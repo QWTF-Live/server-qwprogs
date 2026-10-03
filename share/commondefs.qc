@@ -272,7 +272,7 @@ float RJ_On();
 // CSQC_JOURNAL instead. 37 is the bot-line route echo.
 #define MSG_JOURNAL         38
 // Where the pusher a player rides sits in the snapshot that message arrives
-// with, for their movement replay (PP_SendRides, PM_ParseRide).
+// with, for their movement replay (PP_SendRide, PM_ParseRide).
 #define MSG_PM_RIDE         39
 #define MSG_PM_KNOCK_ORDER  40
 #define MSG_PM_HELD_BLAST   41

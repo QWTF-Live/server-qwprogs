@@ -520,7 +520,7 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
 // difference, and is shifted back after.  Relative to the pusher every command
 // is then exact, and the rider stands on it exactly as the acknowledged state
 // did, because the offset comes from the server as a float and the position
-// the snapshot gives the pusher comes from the server too (PP_SendRides) --
+// the snapshot gives the pusher comes from the server too (PP_SendRide) --
 // neither depends on a clock.  The world is out by the shift instead, which is
 // along the pusher's travel: a shaft's walls do not care, and at either end
 // the snapshot's copy is advanced to where the pusher stops, so the shift is

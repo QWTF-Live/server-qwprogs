@@ -732,6 +732,8 @@ static float Ride_PendingMove(entity ge, __out vector vel, __out float travel) {
     return TRUE;
 }
 
+void PP_RegisterRide(entity pusher);
+
 static void Predict_RecordRide() {
     entity ge = self.groundentity;
     self.ride_ent = 0;
@@ -740,6 +742,8 @@ static void Predict_RecordRide() {
         return;
 
     self.ride_ent = num_for_edict(ge);
+    if (self.predict_flags & PF_PMOVE)
+        PP_RegisterRide(ge);
     self.ride_h = self.origin - ge.origin;
     // Pushers move while their local-time nextthink is ahead, and stop on it.
     // At rest ltime still runs with the world (WPhys_PushMove), so the same

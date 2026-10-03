@@ -25,7 +25,7 @@
 //   pusher_max (pm)     ping cap in ms, default 200.
 //
 // A player standing on a pusher is carried by it on the server; the client's
-// replay does the same from PP_SendRides and the ride in the predict state.
+// replay does the same from PP_SendRide and the ride in the predict state.
 
 // Engine fields (fteqw server/progdefs.h).
 .float  pusher_advance;         // players: seconds to report pushers ahead by
@@ -113,39 +113,57 @@ static void PP_ReportPusherStop() {
 // pusher, one position for every command it replays, so the replay moves the
 // rider into the frame where the pusher sits there instead of moving the
 // pusher.  That needs the position exactly: short of it the rider stands in
-// the pusher, past it they float.  So this is the engine's own arithmetic
-// (SV_Snapshot_AdvancePusher), on the same fields at the same moment: EndFrame
-// runs after the frame's pusher physics and before the snapshots are built,
-// and `time` here is the physicstime they are built at.  Tagged with the
-// command the snapshot acknowledges, so the client can tell it belongs.
-void PP_SendRides() {
-    for (entity p = find(world, classname, "player"); p; p = find(p, classname, "player")) {
-        if (!p.ride_ent || !(p.predict_flags & PF_PMOVE))
-            continue;
-        entity e = edict_num(p.ride_ent);
-        if (e.movetype != MOVETYPE_PUSH)
-            continue;
-
-        vector at = e.origin;
-        float adv = max(0, p.pusher_advance);
-        float moving = (e.velocity != '0 0 0' || e.avelocity != '0 0 0') && e.nextthink > e.ltime;
-        if (adv > 0 && moving && !e.pusher_noadvance) {
-            float end = time + adv;
-            float dt = min(end - time, e.nextthink - e.ltime);
-            if (dt > 0)
-                at = at + e.velocity * dt;
-        }
-
-        msg_entity = p;
-        WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
-        WriteByte(MSG_MULTICAST, MSG_PM_RIDE);
-        WriteLong(MSG_MULTICAST, p.cmd_sequence);
-        WriteShort(MSG_MULTICAST, p.ride_ent);
-        WriteCoord(MSG_MULTICAST, at_x);
-        WriteCoord(MSG_MULTICAST, at_y);
-        WriteCoord(MSG_MULTICAST, at_z);
-        multicast('0 0 0', MULTICAST_ONE_NOSPECS);
+// the pusher, past it they float. So this is the engine's own arithmetic
+// (SV_Snapshot_AdvancePusher), on the same fields at snapshot construction.
+// A command can cause a snapshot without a world physics tick, so EndFrame
+// alone misses some acknowledgements. The pusher's customize callback runs
+// for those snapshots too, before the client's multicast buffer is appended.
+static void PP_SendRide(entity p, entity e) {
+    vector at = e.origin;
+    float adv = max(0, p.pusher_advance);
+    float moving = (e.velocity != '0 0 0' || e.avelocity != '0 0 0') && e.nextthink > e.ltime;
+    if (adv > 0 && moving && !e.pusher_noadvance) {
+        float end = time + adv;
+        float dt = min(end - time, e.nextthink - e.ltime);
+        if (dt > 0)
+            at = at + e.velocity * dt;
     }
+
+    msg_entity = p;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_PM_RIDE);
+    WriteLong(MSG_MULTICAST, p.cmd_sequence);
+    WriteShort(MSG_MULTICAST, p.ride_ent);
+    WriteCoord(MSG_MULTICAST, at_x);
+    WriteCoord(MSG_MULTICAST, at_y);
+    WriteCoord(MSG_MULTICAST, at_z);
+    multicast('0 0 0', MULTICAST_ONE_NOSPECS);
+}
+
+.float() pp_customize;
+
+static float PP_CustomizeRide() {
+    // The ride goes whether or not the pusher itself is sent: a client
+    // predicting a door has its engine copy withheld (DoorNet_Customize) and
+    // rides the door it draws itself.  Then the existing visibility policy,
+    // that filter included.
+    if (other && (other.predict_flags & PF_PMOVE) &&
+        other.ride_ent == num_for_edict(self) && self.movetype == MOVETYPE_PUSH)
+        PP_SendRide(other, self);
+    if (self.pp_customize && !self.pp_customize())
+        return FALSE;
+    return TRUE;
+}
+
+void PP_RegisterRide(entity pusher) {
+    // Deprecated for drawing; here it binds collision-frame metadata to the
+    // exact snapshot containing the engine's pusher, without an engine change.
+#pragma warning disable F326
+    if (pusher.customizeentityforclient != PP_CustomizeRide) {
+        pusher.pp_customize = pusher.customizeentityforclient;
+        pusher.customizeentityforclient = PP_CustomizeRide;
+    }
+#pragma warning enable F326
 }
 
 void PP_PlayerPostThink() {

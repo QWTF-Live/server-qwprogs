@@ -621,6 +621,8 @@ struct PM_Nudge {
     // teamplay bit 16, and that decides whether a direct incendiary hit lands
     // burning.  Read at creation, since the shooter need not be in view.
     float src_team;
+    float src_owner, src_birth;
+    int queued_order;
     // The blast command anchor for our own grenade: the push is due a
     // KNOCK_LEAD past the clock of the first command to reach it, which is what
     // the server anchors on too.  Resolved during the replay, because that is
@@ -789,6 +791,57 @@ static float nudge_expired(PM_Nudge* n) {
     return TRUE;
 }
 
+// A knock can be queued before our projectile simulation schedules its
+// nudge. Retain the order by projectile identity for either arrival order.
+struct PM_KnockOrder {
+    int order;
+    float source, birth, owner, fire_seq, fpp, cmd_due;
+};
+static PM_KnockOrder knock_orders[PM_NUDGES * 4];
+static int next_knock_order_slot;
+
+static float PM_KnockOrderMatches(PM_Nudge* n, PM_KnockOrder* r) {
+    if (!r->order || n->type != NT_BLAST || n->src_fpp != r->fpp ||
+        n->src_owner != r->owner)
+        return FALSE;
+    if (n->src_no)
+        return n->src_no == r->source && n->src_birth == r->birth;
+    if (pengine.player_entnum <= 0 || r->owner != pengine.player_entnum)
+        return FALSE;
+    if (n->src_fseq && n->src_fseq == r->fire_seq)
+        return TRUE;
+    return n->cmd_due && n->cmd_due == r->cmd_due;
+}
+
+static void PM_UpdateKnockOrder(PM_Nudge* n) {
+    for (int i = 0; i < knock_orders.length; i++) {
+        PM_KnockOrder* r = &knock_orders[i];
+        if (PM_KnockOrderMatches(n, r) && r->order > n->queued_order) {
+            n->queued_order = r->order;
+            cache_invalidated = TRUE;
+            nudges_added = TRUE;
+        }
+    }
+}
+
+void PM_ParseKnockOrder() {
+    PM_KnockOrder r;
+    r.order = ReadInt();
+    r.source = readentitynum();
+    r.birth = readfloat();
+    r.owner = readentitynum();
+    r.fire_seq = readfloat();
+    r.fpp = readbyte();
+    r.cmd_due = readfloat();
+    int slot = next_knock_order_slot++ % knock_orders.length;
+    knock_orders[slot] = r;
+    for (int i = 0; i < nudges.length; i++) {
+        PM_Nudge* n = &nudges[i];
+        if (!nudge_expired(n))
+            PM_UpdateKnockOrder(n);
+    }
+}
+
 static PM_Nudge* find_nudge_slot() {
     have_active_nudges = TRUE;
 
@@ -818,6 +871,8 @@ static PM_Nudge* find_nudge_slot() {
         n->src_fseq = 0;
         n->src_fpp = 0;
         n->src_team = 0;
+        n->src_owner = n->src_birth = 0;
+        n->queued_order = 0;
         n->fire_clk = 0;
         // A new push is in no state yet.  The cache is invalidated above; this
         // is the running copy, for a replay already in progress.  The ring
@@ -1059,6 +1114,9 @@ static PM_Nudge* PM_AddNudgeExplosion(float nat, float seq, float itime, entity 
     n->src_cseq = ent.created_seq;
     n->src_fseq = ent.fire_seq;
     n->src_fpp = ent.fpp.index;
+    n->src_owner = ent.owner_entnum;
+    n->src_birth = ent.created_at;
+    PM_UpdateKnockOrder(n);
     n->src_team = ent.owner_entnum > 0 ? TeamNoSlot(ent.owner_entnum - 1) : 0;
     if (!ent.entnum && ent.owner == pengine.player_ent)
         n->fire_clk = ent.fire_cmd_time;
@@ -1210,6 +1268,9 @@ static void PM_AddNudgeBounce(float itime, entity ent, float dmg) {
     n->src_cseq = ent.created_seq;
     n->src_fseq = ent.fire_seq;
     n->src_fpp = ent.fpp.index;
+    n->src_owner = ent.owner_entnum;
+    n->src_birth = ent.created_at;
+    PM_UpdateKnockOrder(n);
     n->src_team = ent.owner_entnum > 0 ? TeamNoSlot(ent.owner_entnum - 1) : 0;
     if (!ent.entnum && ent.owner == pengine.player_ent)
         n->fire_clk = ent.fire_cmd_time;
@@ -1358,6 +1419,7 @@ void PM_AddGrenadeExplosion(float itime, entity ent) {
     if (ent.nudge) {
         ent.nudge->expire_time = itime;
         ent.nudge->cmd_due = cmd_due;
+        PM_UpdateKnockOrder(ent.nudge);
     }
 }
 
@@ -1595,7 +1657,10 @@ static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, fl
     if (!have_active_nudges)
         return;
 
-    for (float i = 0; i < nudges.length; i++) {
+    int matches[PM_NUDGES];
+    int count = 0;
+    float have_orders = TRUE;
+    for (int i = 0; i < nudges.length; i++) {
         PM_Nudge* n = &nudges[i];
 
         // Anchor on the command the server's blast fires from: the first whose
@@ -1614,6 +1679,34 @@ static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, fl
         if (!MatchNudge(n, seq, sitime, eitime, slack))
             continue;
 
+        matches[count++] = i;
+        if (n->type == NT_BLAST && !n->queued_order)
+            have_orders = FALSE;
+    }
+
+    // Dash runs in PlayerPostThinkAlive, before the pending knocks, whatever
+    // is known of them.  Among the knocks only authoritative queue positions
+    // can identify server LIFO: slot indices, spawn order and arrival order
+    // cannot, so until all are known they keep their provisional order
+    // rather than an invented rank.
+    for (int j = 1; j < count; j++) {
+        int index = matches[j], at = j;
+        PM_Nudge* n = &nudges[index];
+        while (at > 0) {
+            PM_Nudge* before = &nudges[matches[at - 1]];
+            float earlier = n->type == NT_DASH && before->type != NT_DASH;
+            if (have_orders && n->type == NT_BLAST && before->type == NT_BLAST)
+                earlier = n->queued_order > before->queued_order;
+            if (!earlier)
+                break;
+            matches[at] = matches[at - 1];
+            at--;
+        }
+        matches[at] = index;
+    }
+    for (int j = 0; j < count; j++) {
+        int i = matches[j];
+        PM_Nudge* n = &nudges[i];
         pm.last_nudge = seq;
         n->fired_seq = seq;
         pm.nudge_fired[i] = seq;

@@ -274,6 +274,7 @@ float RJ_On();
 // Where the pusher a player rides sits in the snapshot that message arrives
 // with, for their movement replay (PP_SendRides, PM_ParseRide).
 #define MSG_PM_RIDE         39
+#define MSG_PM_KNOCK_ORDER  40
 
 // What happened to a player during one command, as each side saw it.  The
 // client records its own while predicting; the server records its own and

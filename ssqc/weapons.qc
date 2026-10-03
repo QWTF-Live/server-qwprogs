@@ -1080,6 +1080,28 @@ static void Antilag_Knock(entity e) {
 // always was, and the couple of frames the nudge is held for cover the wait.
 void T_Knock_Expire();
 
+.int knock_order;
+static int next_knock_order;
+
+// Order belongs to the queued effect, not its projectile's spawn or packet
+// arrival. Send it immediately; an impact can remove the projectile before
+// its next entity update. The pending list itself keeps its existing LIFO.
+void Knock_SendOrder(entity k, entity source) {
+    if (!source || !ClientPred_Enabled(k.owner, CSQC_PMOVE))
+        return;
+    msg_entity = k.owner;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_PM_KNOCK_ORDER);
+    WriteInt(MSG_MULTICAST, k.knock_order);
+    WriteEntity(MSG_MULTICAST, source);
+    WriteFloat(MSG_MULTICAST, source.created_at);
+    WriteEntity(MSG_MULTICAST, source.owner);
+    WriteFloat(MSG_MULTICAST, source.fire_seq);
+    WriteByte(MSG_MULTICAST, source.fpp.index);
+    WriteFloat(MSG_MULTICAST, source.blast_cmd_due);
+    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+}
+
 // The due time on this player's own command clock, which is the clock their
 // PlayerPostThink runs on and the one their client predicts against.
 entity Knock_Defer(entity targ, vector src, float kind) {
@@ -1152,6 +1174,8 @@ entity Knock_Defer(entity targ, vector src, float kind) {
              (k.forward_knock - targ.cmd_clock) * 1000);
     k.knock_next = targ.pending_knock;
     targ.pending_knock = k;
+    k.knock_order = ++next_knock_order;
+    Knock_SendOrder(k, blast_proj);
     k.think = T_Knock_Expire;
     k.nextthink = RealTime() + 1;   // backstop: they stopped sending commands
     return k;
@@ -1363,6 +1387,8 @@ float AntilagKnock(entity e, float dmg) {
              (e.forward_knock - (RealTime() + e.owner.cmd_clock_skew)) * 1000);
     knock_e.knock_next = e.owner.pending_knock;
     e.owner.pending_knock = knock_e;
+    knock_e.knock_order = ++next_knock_order;
+    Knock_SendOrder(knock_e, e);
     knock_e.think = T_Knock_Expire;
     knock_e.nextthink = knock_e.forward_knock + 1;
 

@@ -20,6 +20,10 @@ void() CSQC_Parse_Event = {
             PM_ParseRide();
             break;
 
+        case MSG_PM_KNOCK_ORDER:
+            PM_ParseKnockOrder();
+            break;
+
         case MSG_TFL_CONFIG:
             TFL_ReceiveConfig();
             break;

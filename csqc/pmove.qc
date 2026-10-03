@@ -994,19 +994,21 @@ float nudge_i(PM_Nudge* n) {
 // ray refuses knock the server grants around a pillar or a doorframe, so cast
 // the same five.
 //
-// One difference is left and cannot be closed from here: the server clips
-// against solid brush entities as well as the world, and doors and platforms
-// are not in the client's trace world at all, so an explosion behind one is
-// blocked for the server and clear for us.
-static float PM_ExplosionReaches(vector src, vector targ) {
-    const float MOVE_WORLDONLY = 3;
+// Match CanDamage's brush/world trace. Predicted doors are solid CSQC brushes;
+// a world-only trace skips them even though they block this blast on the server.
+static float PM_ExplosionReaches(vector src, vector targ, float world_time) {
+    DoorPred_MoveForTrace(world_time);
+    float reached = FALSE;
     vector corners[5] = { '0 0 0', '15 15 0', '-15 -15 0', '-15 15 0', '15 -15 0' };
     for (float i = 0; i < 5; i++) {
-        traceline(src, targ + corners[i], MOVE_WORLDONLY, pm.ent);
-        if (trace_fraction == 1)
-            return TRUE;
+        traceline(src, targ + corners[i], MOVE_NOMONSTERS, pm.ent);
+        if (trace_fraction == 1) {
+            reached = TRUE;
+            break;
+        }
     }
-    return FALSE;
+    DoorPred_RestoreAfterTrace();
+    return reached;
 }
 
 // Blast pushes use the combat path's CANT_MOVE gate. Conc launches use
@@ -1049,8 +1051,18 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // A hit needs no line of sight to itself, and at contact range the trace is
     // as likely to find the surface behind us as open air.
     // A server-held push already passed its brush/world visibility test.
+    // Test the door when the blast was raised. Grenades and other players'
+    // radius pushes carry a lead; our rockets use the fire clock plus travel
+    // directly. An own grenade's due has resolved to its source command here.
+    // Legacy sequence timing carries a duration, not an absolute clock.
+    float blast_cmd_time = nudge->itime;
+    if (nudge->nat == NA_SEQ || nudge->nat == NA_SEQTIME)
+        blast_cmd_time = pm.interp_t + input_timelength;
+    else if (nudge->src_fpp == FPP_HANDGRENADE || !(b.flags & KF_SELF))
+        blast_cmd_time -= KNOCK_LEAD;
+    float blast_world_time = blast_cmd_time - pstate_server.pmove.cmd_clock_skew;
     if (!nudge->has_authority_ratio && b.type != KNOCK_DIRECT &&
-        !PM_ExplosionReaches(b.src, ent.origin))
+        !PM_ExplosionReaches(b.src, ent.origin, blast_world_time))
         return;
 
     // The scaling chain the server runs in TF_T_Damage().  Both inputs are our

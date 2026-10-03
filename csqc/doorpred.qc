@@ -141,6 +141,34 @@ static float DoorPred_Phase(float i, entity d, float t) {
     return STATE_TOP;
 }
 
+// A blast is replayed after its source command, while these brushes normally
+// sit at the last rendered view's time. Temporarily link them at the blast's
+// time for its visibility rays, then restore the rendered positions. This
+// changes neither the door schedule nor this replay's trigger lineage.
+.vector dp_trace_org;
+
+void DoorPred_MoveForTrace(float t) {
+    if (!dp_count)
+        return;
+    for (float i = 0; i < DP_MAX; i++) {
+        entity d = dp_door[i];
+        if (!d)
+            continue;
+        d.dp_trace_org = d.origin;
+        setorigin(d, DoorPred_Pos(i, d, t));
+    }
+}
+
+void DoorPred_RestoreAfterTrace() {
+    if (!dp_count)
+        return;
+    for (float i = 0; i < DP_MAX; i++) {
+        entity d = dp_door[i];
+        if (d)
+            setorigin(d, d.dp_trace_org);
+    }
+}
+
 // A field is touched the way a pad is: entering, crossing or staying in it.
 float PM_SegHitsBox(vector a, vector b, vector lo, vector hi);   // pmove.qc
 

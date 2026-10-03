@@ -1316,7 +1316,6 @@ static void Blast_Knock(entity e) {
     b.src = e.origin;
     b.base = e.heat;
     b.flags = e.knock_flags;
-    b.slack = 0;
     b.back = max(time - e.forward_knock, 0);   // measure at the due instant
 
     float points = Knock_Points(&b, targ);
@@ -1345,7 +1344,6 @@ static void Bounce_Knock(entity e) {
     b.src = e.origin;
     b.base = e.heat;
     b.flags = 0;
-    b.slack = 0;
     b.back = max(time - e.forward_knock, 0);   // measure at the due instant
 
     float points = Knock_Points(&b, targ);
@@ -3085,4 +3083,3 @@ void () ToggleInvincibility = {
         self.invincible_finished = time + 666;
     }
 };
-

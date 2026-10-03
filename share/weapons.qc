@@ -942,7 +942,6 @@ struct KnockBlast {
     vector src;     // where it went off
     float base;     // its damage before the radius falloff
     float flags;    // KF_*
-    float slack;    // extra reach allowed on the gather radius
     // How far back from the end of the command applying this to measure the
     // target: clk - due, the part of the command that had already elapsed when
     // the blast was due.  Zero means the end of the command, which is what this
@@ -1012,21 +1011,60 @@ vector Knock_Org(KnockBlast* b, entity targ) {
 #endif
 }
 
+// Use the same engine box gather as T_RadiusDamage/T_RadiusBounce, rather
+// than the centre used for damage falloff. A nonsolid probe lets
+// both VMs query the box at Knock_Org's time without moving the actual player.
+// Keep the engine's range semantics, including differences between engines.
+#ifdef CSQC
+entity*(vector org, float rad, __out int foundcount, int sort=0) findradius_list = #0:findradius_list;
+#endif
+static entity knock_radius_probe;
+
+static float Knock_InRadius(vector src, entity targ, vector at, float radius) {
+    if (!knock_radius_probe)
+        knock_radius_probe = spawn();
+    entity probe = knock_radius_probe;
+    // SOLID_NOT entities remain area-linked with FTE's default
+    // sv_gameplayfix_nolinknonsolid=1, as findradius_list requires.
+    probe.flags = FL_FINDABLE_NONSOLID;
+    setsize(probe, targ.mins, targ.maxs);
+    setorigin(probe, at - (targ.mins + targ.maxs) * 0.5);
+
+    int count;
+    entity* found = findradius_list(src, radius, count);
+    float reached = FALSE;
+    for (int i = 0; i < count; i++) {
+        if (found[i] == probe) {
+            reached = TRUE;
+            break;
+        }
+    }
+
+    // Unlink it from area queries between evaluations. It has no model,
+    // collision, damage or gameplay callbacks, and is never sent to clients.
+    probe.flags = 0;
+    setorigin(probe, '0 0 0');
+    return reached;
+}
+
 // Damage after the radius falloff, or nothing when the blast does not reach.
-// Two gates: the radius the server gathers targets in, then the falloff going
-// negative.
+// Conc gathers centres; damage blasts gather boxes before centre falloff.
 float Knock_Points(KnockBlast* b, entity targ) {
-    float dist = vlen(Knock_Org(b, targ) - b->src);
-    if (b->type != KNOCK_DIRECT && dist > b->base + 40 - b->slack)
+    vector at = Knock_Org(b, targ);
+    if (b->type == KNOCK_BOUNCE) {
+        // T_RadiusBounce uses findradius, not the damage blast's list form.
+        if (vlen(at - b->src) > b->base + 40)
+            return 0;
+    } else if (b->type != KNOCK_DIRECT && !Knock_InRadius(b->src, targ, at, b->base + 40))
         return 0;
 
     float points;
     if (b->type == KNOCK_DIRECT)
         points = b->base;   // it hit them; there is no distance to fall off over
     else if (b->type == KNOCK_BOUNCE)
-        points = b->base - dist * 0.5;
+        points = b->base - vlen(at - b->src) * 0.5;
     else
-        points = CalcRadiusDamage(b->src, targ, b->flags, b->base, Knock_Org(b, targ));
+        points = CalcRadiusDamage(b->src, targ, b->flags, b->base, at);
     return points > 0 ? points : 0;
 }
 

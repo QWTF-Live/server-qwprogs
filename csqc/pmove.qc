@@ -273,14 +273,6 @@ float PM_KnockAllowed(entity ent) {
     return mine ? PM_KnockSelf() : PM_KnockOther();
 }
 
-DEFCVAR_FLOAT(fopm_explosion_eps, -1);
-static float NudgeExplosionEps() {
-    float val = CVARF(fopm_explosion_eps);
-    if (val == -1)
-        return 5;
-    return val;
-}
-
 DEFCVAR_FLOAT(fopmd_graph_x, -10);
 DEFCVAR_FLOAT(fopmd_graph_y, 100);
 DEFCVAR_FLOAT(fopmd_graph_w, 200);
@@ -1035,7 +1027,6 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     b.src = nudge->blast.src;
     b.base = nudge->blast.base;
     b.flags = nudge->blast.flags;
-    b.slack = NudgeExplosionEps();
     b.back = back;   // measure at the due instant, not the command end
     // The server's own-projectile push is recalculated in the due command,
     // so quad can expire during flight. Use the same command clock rather
@@ -1469,7 +1460,6 @@ static void PM_NudgeBounce(PM_Nudge* nudge, entity ent, float back) {
     b.src = nudge->blast.src;
     b.base = nudge->blast.base;
     b.flags = nudge->blast.flags;
-    b.slack = NudgeExplosionEps();
     b.back = back;   // measure at the due instant, not the command end
 
     float points = Knock_Points(&b, ent);

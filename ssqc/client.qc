@@ -2901,6 +2901,7 @@ void () PlayerPreThink = {
     if (self.is_spectator)
         return;
 
+    self.pm_in_command = TRUE;
     PMD_BeginCommand(self);
     CmdClock_Update();
     self.pp_vel_pre = self.velocity;   // for the pusher-stop detector
@@ -3542,6 +3543,7 @@ void () PlayerPostThink = {
     PP_PlayerPostThink();
     PlayerPeriodicThink(TRUE);
     PMD_EndCommand(self);
+    self.pm_in_command = FALSE;
 };
 
 void () UpdateAllClientsTeamScores = {

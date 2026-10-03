@@ -35,12 +35,17 @@ float blast_due;        // world time the blast was due at, 0 when unscheduled
 entity blast_proj;      // the projectile, which carries a base reading per viewer
 float blast_delay;      // how long after that reading the blast is due
 .float knock_cmd_due;   // pending knocks: the due whose command has yet to name itself
+.float knock_queued_seq, knock_spawn_gen;   // pending knocks: the target's command and life when queued
 .vector pmd_pre_org;    // pm_debug: the origin a command's move starts from
 float blast_base;       // the blast's damage before the radius falloff
 // Set by a caller whose damage is rolled but whose push must not be: TF_T_Damage
 // computes the shove from this instead, and clears it.  One use, like deathmsg.
 float knock_damage;
 entity Knock_Defer(entity targ, vector src, float kind);
+void Knock_SendOrder(entity k, entity source);
+void Knock_SendBlast(entity k, entity source);
+void Knock_SendSentryHit(entity targ, entity source, vector impulse, float moment);
+.float pm_in_command;
 // Engine-provided (fteqw fork): the client's own clock stamp and input frame
 // number for the command being run, valid from PlayerPreThink through
 // PlayerPostThink.  CSQC sees the stamp as input_servertime for that frame.

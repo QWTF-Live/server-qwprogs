@@ -1081,6 +1081,7 @@ static void Antilag_Knock(entity e) {
 void T_Knock_Expire();
 
 .int knock_order;
+.entity knock_source; // identity only; the source may be removed before naming
 static int next_knock_order;
 
 // Order belongs to the queued effect, not its projectile's spawn or packet
@@ -1099,6 +1100,63 @@ void Knock_SendOrder(entity k, entity source) {
     WriteFloat(MSG_MULTICAST, source.fire_seq);
     WriteByte(MSG_MULTICAST, source.fpp.index);
     WriteFloat(MSG_MULTICAST, source.blast_cmd_due);
+    WriteByte(MSG_MULTICAST, k.knock_kind == KK_BLAST);
+    if (k.knock_kind == KK_BLAST) {
+        WriteShort(MSG_MULTICAST, k.knock_flags);
+        WriteFloat(MSG_MULTICAST, k.knock_ratio);
+        WriteFloat(MSG_MULTICAST, k.knock_spawn_gen);
+    }
+    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+}
+
+// A queued blast must survive its projectile disappearing before the client
+// schedules a nudge, or being absent from its entity stream altogether. Carry
+// the launch type and actual schedule; damage blasts also supply their scaling.
+// Native sentry flight
+// uses the same payload it already had, with no shared collision clock.
+void Knock_SendBlast(entity k, entity source) {
+    if (!source || !ClientPred_Enabled(k.owner, CSQC_PMOVE))
+        return;
+    k.knock_source = source;
+    msg_entity = k.owner;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_PM_HELD_BLAST);
+    WriteInt(MSG_MULTICAST, k.knock_order);
+    WriteEntity(MSG_MULTICAST, source);
+    float bounce = k.knock_kind == KK_BOUNCE;
+    WriteByte(MSG_MULTICAST, bounce ? KNOCK_BOUNCE : KNOCK_RADIUS);
+    WriteShort(MSG_MULTICAST, bounce ? (k.enemy == k.owner ? KF_SELF : 0)
+                                  : k.knock_flags);
+    WriteFloat(MSG_MULTICAST, k.forward_knock);
+    WriteFloat(MSG_MULTICAST, k.knock_cmd_due);
+    WriteFloat(MSG_MULTICAST, k.knock_queued_seq);
+    WriteFloat(MSG_MULTICAST, k.knock_spawn_gen);
+    WriteFloat(MSG_MULTICAST, k.heat);
+    WriteFloat(MSG_MULTICAST, k.knock_ratio);
+    WriteFloat(MSG_MULTICAST, k.origin_x);
+    WriteFloat(MSG_MULTICAST, k.origin_y);
+    WriteFloat(MSG_MULTICAST, k.origin_z);
+    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+}
+
+// A native contact outside a command changes velocity before the next move.
+// Contacts within a command are already in that command's predict snapshot;
+// announcing those as another pre-move impulse would apply them twice.
+void Knock_SendSentryHit(entity targ, entity source, vector impulse, float moment) {
+    if (!source || source.weapon != DMSG_SENTRYGUN_ROCKET || targ.pm_in_command ||
+        !ClientPred_Enabled(targ, CSQC_PMOVE))
+        return;
+    msg_entity = targ;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_PM_SENTRY_HIT);
+    WriteInt(MSG_MULTICAST, ++next_knock_order);
+    WriteEntity(MSG_MULTICAST, source);
+    WriteFloat(MSG_MULTICAST, targ.cmd_sequence + 1);
+    WriteFloat(MSG_MULTICAST, targ.spawn_gen);
+    WriteFloat(MSG_MULTICAST, moment);
+    WriteFloat(MSG_MULTICAST, impulse_x);
+    WriteFloat(MSG_MULTICAST, impulse_y);
+    WriteFloat(MSG_MULTICAST, impulse_z);
     multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
 }
 
@@ -1114,6 +1172,8 @@ entity Knock_Defer(entity targ, vector src, float kind) {
     k.classname = "pending_knock";
     k.knock_kind = kind;
     k.owner = targ;
+    k.knock_queued_seq = targ.cmd_sequence;
+    k.knock_spawn_gen = targ.spawn_gen;
     k.enemy = blast_proj ? blast_proj.owner : world;   // whose blast: self or other
     k.heat = blast_base;
     // Their reading of the explosion clock plus how long the blast took to
@@ -1175,7 +1235,10 @@ entity Knock_Defer(entity targ, vector src, float kind) {
     k.knock_next = targ.pending_knock;
     targ.pending_knock = k;
     k.knock_order = ++next_knock_order;
-    Knock_SendOrder(k, blast_proj);
+    if (kind != KK_BLAST)
+        Knock_SendOrder(k, blast_proj);
+    if (kind == KK_BOUNCE)
+        Knock_SendBlast(k, blast_proj);
     k.think = T_Knock_Expire;
     k.nextthink = RealTime() + 1;   // backstop: they stopped sending commands
     return k;
@@ -1316,6 +1379,10 @@ void PlayerKnock_Apply() {
         if (k.knock_cmd_due && time >= k.knock_cmd_due) {
             k.forward_knock = time + KNOCK_LEAD;
             k.knock_cmd_due = 0;
+            // A late initial notification may arrive after the naming
+            // command was acknowledged. Send its final anchor as well.
+            if (k.knock_kind == KK_BLAST || k.knock_kind == KK_BOUNCE)
+                Knock_SendBlast(k, k.knock_source);
         }
         if (time >= k.forward_knock) {
             self = k;
@@ -1353,6 +1420,8 @@ float AntilagKnock(entity e, float dmg) {
     setorigin(knock_e, e.origin);
     setsize(knock_e, '0 0 0', '0 0 0');
     knock_e.owner = e.owner;
+    knock_e.knock_queued_seq = e.owner.cmd_sequence;
+    knock_e.knock_spawn_gen = e.owner.spawn_gen;
     knock_e.classname = e.classname;
     knock_e.oldenemy = other;
     knock_e.heat = dmg;

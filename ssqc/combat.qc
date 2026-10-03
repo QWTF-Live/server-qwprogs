@@ -642,6 +642,8 @@ void TF_T_Damage(entity targ, entity inflictor, entity attacker,
                     // arrive at the same number by the same route.
                     held.knock_ratio = original_damage ? knock_dmg / original_damage : 1;
                     held.knock_flags = fl;
+                    Knock_SendOrder(held, blast_proj);
+                    Knock_SendBlast(held, blast_proj);
                 } else {
                     // Not held: applied here and now, but through the same
                     // arithmetic, so the two cannot drift apart on the one
@@ -666,6 +668,7 @@ void TF_T_Damage(entity targ, entity inflictor, entity attacker,
                     vector knock = Knock_Velocity(&b, targ, moment);
                     targ.velocity += knock;
                     PMD_Knock(targ, knock, moment);
+                    Knock_SendSentryHit(targ, inflictor, knock, moment);
                     Knock_Trace(&b, targ, targ.cmd_sequence, targ.cmd_clock, targ.cmd_clock,
                                 moment, knock, 0, targ.cmd_sequence);
 

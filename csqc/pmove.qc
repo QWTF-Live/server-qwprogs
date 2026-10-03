@@ -572,6 +572,7 @@ enum {
     NT_EMPTY,
     NT_DASH,
     NT_BLAST,   // what went off is in the nudge's KnockBlast
+    NT_IMPULSE, // an authoritative change between movement commands
 };
 
 enum {
@@ -602,6 +603,8 @@ struct PM_Nudge {
     float expire_frame, expire_time, expire_spawnseq;
 
     vector dash_vel;    // NT_DASH: the velocity it assigns
+    vector impulse;
+    float impulse_moment;
     KnockBlast blast;   // NT_BLAST: what went off, as the server holds it too
     // created_seq of the projectile this came from.  The two copies are meant
     // to agree: a predicted one takes it from the fire sequence, a networked
@@ -622,7 +625,11 @@ struct PM_Nudge {
     // burning.  Read at creation, since the shooter need not be in view.
     float src_team;
     float src_owner, src_birth;
+    float src_cmd_due;  // original prime anchor, retained after queue naming
     int queued_order;
+    float authority_ratio, has_authority_ratio;
+    float has_held_schedule;   // ratio/order alone does not name the queued command
+    float queued_after_seq;
     // The blast command anchor for our own grenade: the push is due a
     // KNOCK_LEAD past the clock of the first command to reach it, which is what
     // the server anchors on too.  Resolved during the replay, because that is
@@ -724,6 +731,10 @@ static float PM_NudgeLivenessDiffers(float alt_seq, float alt_time) {
 }
 
 static float nudge_expired(PM_Nudge* n) {
+    // Supersession retires a push before its predicted command is acknowledged.
+    if (n->nat == NA_NONE)
+        return TRUE;
+
     if (n->expire_frame && n->expire_frame <= pstate_server.seq)
         return TRUE;
 
@@ -753,7 +764,8 @@ static float nudge_expired(PM_Nudge* n) {
     if (n->fired_seq && n->expire_time)
         return TRUE;
 
-    if (n->expire_time && n->expire_time <= pstate_server.server_time)
+    if (n->expire_time && n->expire_time <= pstate_server.server_time &&
+        !(n->has_held_schedule && pstate_server.seq <= n->queued_after_seq))
         return TRUE;
 
     // A shot of ours the server has since run.  Firing puts the weapon on
@@ -779,7 +791,6 @@ static float nudge_expired(PM_Nudge* n) {
     }
 
     switch (n->nat) {
-        case NA_NONE: return TRUE;
         case NA_SEQ: return n->seq + NUDGE_SEQ <= pstate_server.seq;
         case NA_SEQTIME:
             return n->seq + ceil(n->itime / SERVER_FRAME_DT) + NUDGE_SEQ <= pstate_server.seq;
@@ -796,6 +807,7 @@ static float nudge_expired(PM_Nudge* n) {
 struct PM_KnockOrder {
     int order;
     float source, birth, owner, fire_seq, fpp, cmd_due;
+    float has_ratio, flags, ratio, spawn_gen;
 };
 static PM_KnockOrder knock_orders[PM_NUDGES * 4];
 static int next_knock_order_slot;
@@ -818,6 +830,11 @@ static void PM_UpdateKnockOrder(PM_Nudge* n) {
         PM_KnockOrder* r = &knock_orders[i];
         if (PM_KnockOrderMatches(n, r) && r->order > n->queued_order) {
             n->queued_order = r->order;
+            if (r->has_ratio && r->spawn_gen == game_state.spawn_gen) {
+                n->blast.flags = r->flags;
+                n->has_authority_ratio = TRUE;
+                n->authority_ratio = r->ratio;
+            }
             cache_invalidated = TRUE;
             nudges_added = TRUE;
         }
@@ -826,6 +843,7 @@ static void PM_UpdateKnockOrder(PM_Nudge* n) {
 
 void PM_ParseKnockOrder() {
     PM_KnockOrder r;
+    r.has_ratio = r.flags = r.ratio = r.spawn_gen = 0;
     r.order = ReadInt();
     r.source = readentitynum();
     r.birth = readfloat();
@@ -833,6 +851,12 @@ void PM_ParseKnockOrder() {
     r.fire_seq = readfloat();
     r.fpp = readbyte();
     r.cmd_due = readfloat();
+    r.has_ratio = readbyte();
+    if (r.has_ratio) {
+        r.flags = readshort();
+        r.ratio = readfloat();
+        r.spawn_gen = readfloat();
+    }
     int slot = next_knock_order_slot++ % knock_orders.length;
     knock_orders[slot] = r;
     for (int i = 0; i < nudges.length; i++) {
@@ -872,7 +896,11 @@ static PM_Nudge* find_nudge_slot() {
         n->src_fpp = 0;
         n->src_team = 0;
         n->src_owner = n->src_birth = 0;
+        n->src_cmd_due = 0;
         n->queued_order = 0;
+        n->authority_ratio = n->has_authority_ratio = 0;
+        n->has_held_schedule = FALSE;
+        n->queued_after_seq = 0;
         n->fire_clk = 0;
         // A new push is in no state yet.  The cache is invalidated above; this
         // is the running copy, for a replay already in progress.  The ring
@@ -1019,16 +1047,17 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
 
     // A hit needs no line of sight to itself, and at contact range the trace is
     // as likely to find the surface behind us as open air.
-    if (b.type != KNOCK_DIRECT && !PM_ExplosionReaches(b.src, ent.origin))
+    // A server-held push already passed its brush/world visibility test.
+    if (!nudge->has_authority_ratio && b.type != KNOCK_DIRECT &&
+        !PM_ExplosionReaches(b.src, ent.origin))
         return;
 
     // The scaling chain the server runs in TF_T_Damage().  Both inputs are our
     // own state: TFSTATE_BURNING is predicted, and explosion armour arrives as
     // a predict flag because it comes from pickups rather than playerclass.
     //
-    // Still unmodelled: KF_QUAD.  That depends on the *attacker's*
-    // super_damage_finished, which we do not have for someone else's grenade,
-    // so a quadded thrower still mispredicts by 4x.
+    // Other attackers' expiry is unknown before impact. Once their queued
+    // blast arrives, its authoritative ratio includes quad and team scaling.
     float dsf = 0;
     if (pstate_pred.tfstate & TFSTATE_BURNING)
         dsf |= DSF_BURNING;
@@ -1055,6 +1084,10 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
         dsf |= DSF_SAVE_EXPLOSION;
 
     float moment = Class_ScaleMoment(WP_PlayerClass(), Damage_Scale(points, b.flags, dsf));
+    // Blast_Knock carries the damage scaling fixed at impact, then measures
+    // falloff again at the due command. Use that same ratio when supplied.
+    if (nudge->has_authority_ratio)
+        moment = Class_ScaleMoment(WP_PlayerClass(), points * nudge->authority_ratio);
     vector knock = Knock_Velocity(&b, ent, moment);
 
     // Once per seq, and not from the error pass's replays: those are thrown
@@ -1069,6 +1102,132 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     PMD_Knock(knock, moment);
 }
 
+// Queued blasts and concussion launches carry the server's command due.  A
+// due can already be in the past when queued, so its command sequence
+// distinguishes queued from acknowledged.
+void PM_ParseHeldBlast() {
+    int order = ReadInt();
+    float source = readentitynum(), type = readbyte(), flags = readshort();
+    float due = readfloat(), cmd_due = readfloat();
+    float queued_seq = readfloat(), spawn_gen = readfloat();
+    float base = readfloat(), ratio = readfloat();
+    vector origin;
+    origin.x = readfloat(); origin.y = readfloat(); origin.z = readfloat();
+    float allowed = (flags & KF_SELF) ? PM_KnockSelf() : PM_KnockOther();
+    if (!PM_Enabled() || !allowed || spawn_gen != getstatf(STAT_SPAWN_GEN) ||
+        (!cmd_due && pstate_server.seq > queued_seq && due <= pstate_server.server_time))
+        return;
+    PM_Nudge* n = 0;
+    for (int i = 0; i < nudges.length; i++) {
+        PM_Nudge* existing = &nudges[i];
+        // A retired prediction can retain the surviving copy's queue order.
+        if (existing->nat == NA_NONE)
+            continue;
+        if (existing->queued_order != order)
+            continue;
+        if (existing->has_held_schedule) {
+            // Accept the named schedule after a provisional one, but keep
+            // identical notifications from replaying an already fired push.
+            if (cmd_due || !existing->cmd_due || existing->itime == due)
+                return;
+        }
+        n = existing;
+        break;
+    }
+    if (!n)
+        n = find_nudge_slot();
+    if (!n)
+        return;
+    // The order packet can already have attached this order to a simulated
+    // impact. Its earlier fired command is provisional: the native server
+    // may only have queued the blast after that command had finished.
+    cache_invalidated = nudges_added = have_active_nudges = TRUE;
+    n->fired_seq = n->expire_frame = 0;
+    n->cmd_due = cmd_due;
+    n->cmd_resolved = 0;
+    pm.nudge_fired[(int)nudge_i(n)] = 0;
+    n->type = NT_BLAST;
+    n->nat = NA_ITIME_EXPLICIT_EXPIRE;
+    n->itime = n->expire_time = due;
+    n->expire_spawnseq = spawn_gen;
+    n->queued_order = order;
+    n->queued_after_seq = queued_seq;
+    n->has_held_schedule = TRUE;
+    n->src_no = source;
+    // The order packet precedes this one on the reliable stream. Keep its
+    // source identity so a later projectile update adopts this same nudge.
+    for (int i = 0; i < knock_orders.length; i++) {
+        PM_KnockOrder* r = &knock_orders[i];
+        if (r->order != order)
+            continue;
+        n->src_birth = r->birth;
+        n->src_owner = r->owner;
+        n->src_fseq = r->fire_seq;
+        n->src_fpp = r->fpp;
+        n->src_cmd_due = r->cmd_due;
+        break;
+    }
+    n->blast.type = type;
+    n->blast.src = origin;
+    n->blast.base = base;
+    n->blast.flags = flags;
+    n->has_authority_ratio = TRUE;
+    n->authority_ratio = ratio;
+}
+
+void PM_ParseSentryHit() {
+    int order = ReadInt();
+    float source = readentitynum(), seq = readfloat(), spawn_gen = readfloat();
+    float moment = readfloat();
+    vector impulse;
+    impulse.x = readfloat(); impulse.y = readfloat(); impulse.z = readfloat();
+    if (!PM_Enabled() || !PM_KnockOther() || spawn_gen != getstatf(STAT_SPAWN_GEN) ||
+        pstate_server.seq >= seq)
+        return;
+    for (int i = 0; i < nudges.length; i++)
+        if (nudges[i].queued_order == order)
+            return;
+    PM_Nudge* n = find_nudge_slot();
+    if (!n)
+        return;
+    n->type = NT_IMPULSE;
+    n->nat = NA_SEQ;
+    n->seq = n->expire_frame = seq;
+    n->expire_spawnseq = spawn_gen;
+    n->queued_order = order;
+    n->src_no = source;
+    n->impulse = impulse;
+    n->impulse_moment = moment;
+}
+
+// Queue notifications can arrive before projectile simulation reaches the
+// blast. Bind that source to its existing effect instead of scheduling twice.
+static PM_Nudge* PM_AdoptQueuedNudge(entity ent) {
+    if (!ent.entnum && (!pengine.player_ent || ent.owner != pengine.player_ent))
+        return 0;
+    for (int i = 0; i < nudges.length; i++) {
+        PM_Nudge* held = &nudges[i];
+        if (held->type != NT_BLAST || !held->has_held_schedule ||
+            held->src_owner != ent.owner_entnum || held->src_fpp != ent.fpp.index ||
+            nudge_expired(held))
+            continue;
+        if (ent.entnum) {
+            if (held->src_no != ent.entnum || held->src_birth != ent.created_at)
+                continue;
+        } else if (!(ent.fire_seq && held->src_fseq == ent.fire_seq) &&
+                   !(ent.blast_cmd_due && held->src_cmd_due &&
+                     fabs(ent.blast_cmd_due - held->src_cmd_due) < 0.001)) {
+            continue;
+        }
+        held->src = ent;
+        held->src_cseq = ent.created_seq;
+        ent.nudge = held;
+        ent.removefunc = PM_RemoveSelfNudges;
+        return held;
+    }
+    return 0;
+}
+
 // Can be either by {seq + itime} for predicted projectiles, or by {itime} for
 // server projectiles.
 static PM_Nudge* PM_AddNudgeExplosion(float nat, float seq, float itime, entity ent, float dmg,
@@ -1080,6 +1239,9 @@ static PM_Nudge* PM_AddNudgeExplosion(float nat, float seq, float itime, entity 
     if (vlen(PM_Org() - src) > dmg * 3)  // Fine tune this..
         return 0;
 
+    PM_Nudge* held = PM_AdoptQueuedNudge(ent);
+    if (held)
+        return held;
     PM_Nudge* n = find_nudge_slot();
     if (!n)
         return 0;
@@ -1116,6 +1278,7 @@ static PM_Nudge* PM_AddNudgeExplosion(float nat, float seq, float itime, entity 
     n->src_fpp = ent.fpp.index;
     n->src_owner = ent.owner_entnum;
     n->src_birth = ent.created_at;
+    n->src_cmd_due = ent.blast_cmd_due;
     PM_UpdateKnockOrder(n);
     n->src_team = ent.owner_entnum > 0 ? TeamNoSlot(ent.owner_entnum - 1) : 0;
     if (!ent.entnum && ent.owner == pengine.player_ent)
@@ -1246,6 +1409,9 @@ static void PM_AddNudgeBounce(float itime, entity ent, float dmg) {
     if (vlen(PM_Org() - ent.origin) > dmg * 3)  // Fine tune this..
         return;
 
+    if (PM_AdoptQueuedNudge(ent))
+        return;
+
     PM_Nudge* n = find_nudge_slot();
     if (!n)
         return;
@@ -1270,6 +1436,7 @@ static void PM_AddNudgeBounce(float itime, entity ent, float dmg) {
     n->src_fpp = ent.fpp.index;
     n->src_owner = ent.owner_entnum;
     n->src_birth = ent.created_at;
+    n->src_cmd_due = ent.blast_cmd_due;
     PM_UpdateKnockOrder(n);
     n->src_team = ent.owner_entnum > 0 ? TeamNoSlot(ent.owner_entnum - 1) : 0;
     if (!ent.entnum && ent.owner == pengine.player_ent)
@@ -1335,6 +1502,10 @@ void PM_UpdateNudgeSource(entity ent, vector src) {
         if (n->nat == NA_NONE || n->type != NT_BLAST)
             continue;
         if (n->src != ent || n->src_no != ent.entnum || n->src_cseq != ent.created_seq)
+            continue;
+        // The queue carries the exact blast point. A projectile update's
+        // compressed coordinates must not replace it after handoff.
+        if (n->has_held_schedule)
             continue;
         if (nudge_expired(n))
             continue;
@@ -1416,7 +1587,7 @@ void PM_AddGrenadeExplosion(float itime, entity ent) {
     // A deferred push sends no filter entry, and a nudge that has fired
     // outlives its timer until the server acknowledges the command it fired on,
     // which is the exact condition the margin was approximating.
-    if (ent.nudge) {
+    if (ent.nudge && !ent.nudge->has_held_schedule) {
         ent.nudge->expire_time = itime;
         ent.nudge->cmd_due = cmd_due;
         PM_UpdateKnockOrder(ent.nudge);
@@ -1573,7 +1744,10 @@ float MatchNudge(PM_Nudge* n, float seq, float sitime, float eitime, float slack
     switch (n->nat) {
         case NA_SEQ: return seq == n->seq;
         case NA_SEQTIME: return seq == n->seq + floor(n->itime / SERVER_FRAME_DT);
-        case NA_ITIME_EXPLICIT_EXPIRE: return n->itime > sitime && n->itime <= eitime;
+        case NA_ITIME_EXPLICIT_EXPIRE:
+            if (n->has_held_schedule)
+                return seq > n->queued_after_seq && n->itime <= eitime;
+            return n->itime > sitime && n->itime <= eitime;
         case NA_ITIME: return (n->itime > sitime - slack) && (n->itime <= eitime);
         default:
             return FALSE;
@@ -1653,6 +1827,19 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
 }
 
 // TODO: This obviously wants to be smarter
+static void PM_ApplySentryHits(entity ent, float seq) {
+    for (int i = 0; i < nudges.length; i++) {
+        PM_Nudge* n = &nudges[i];
+        if (n->type != NT_IMPULSE || pm.nudge_fired[i] || !MatchNudge(n, seq, 0, 0))
+            continue;
+        pm.last_nudge = n->fired_seq = pm.nudge_fired[i] = seq;
+        if (seq > nudge_sig_from)
+            nudge_sig += seq * nudges.length + i + 1;
+        ent.velocity += n->impulse;
+        PMD_Knock(n->impulse, n->impulse_moment);
+    }
+}
+
 static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, float slack = 0) {
     if (!have_active_nudges)
         return;
@@ -1662,6 +1849,8 @@ static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, fl
     float have_orders = TRUE;
     for (int i = 0; i < nudges.length; i++) {
         PM_Nudge* n = &nudges[i];
+        if (n->type == NT_IMPULSE)
+            continue;   // applied before movement
 
         // Anchor on the command the server's blast fires from: the first whose
         // clock reaches the shared due.  Both sides then hold the same number
@@ -1924,6 +2113,8 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
             PM_InputFrame();
 
         vector pm_moved_from = ent.origin;
+        if (pm.seq != clientcommandframe)
+            PM_ApplySentryHits(ent, pm.seq);
 
         // On a pusher: run the command where the snapshot has it.  Unknown
         // (no position for this snapshot) is the old behaviour, not a guess.

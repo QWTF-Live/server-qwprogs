@@ -24,6 +24,14 @@ void() CSQC_Parse_Event = {
             PM_ParseKnockOrder();
             break;
 
+        case MSG_PM_HELD_BLAST:
+            PM_ParseHeldBlast();
+            break;
+
+        case MSG_PM_SENTRY_HIT:
+            PM_ParseSentryHit();
+            break;
+
         case MSG_TFL_CONFIG:
             TFL_ReceiveConfig();
             break;

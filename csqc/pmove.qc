@@ -1698,6 +1698,15 @@ static void RunPlayerPhysics() {
     PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), FALSE);
 }
 
+// Command-clock corrections change the chain, not the physics duration.
+static float PM_CommandStep() {
+    float step = input_timelength;
+    if (pstate_server.pmove.cmd_clock_fix_seq &&
+        pm.seq == pstate_server.pmove.cmd_clock_fix_seq)
+        step += pstate_server.pmove.cmd_clock_fix;
+    return step;
+}
+
 // Server has us at MOVETYPE_NONE -- between pug rounds, and anywhere else it
 // takes a player out of the simulation.  Consume the input frames so the
 // sequence still advances (reconciliation expects pm.seq to reach endframe)
@@ -1705,10 +1714,23 @@ static void RunPlayerPhysics() {
 // and being yanked back by error correction.
 static void RunFrozenMovement(float endframe) {
     entity ent = pm.ent;
+    vector held_angles = input_angles, held_movevalues = input_movevalues;
+    float held_timelength = input_timelength, held_buttons = input_buttons;
+    float held_impulse = input_impulse, held_servertime = input_servertime;
 
     ent.velocity = '0 0 0';
-    while (pm.seq <= endframe)
+    while (pm.seq <= endframe) {
+        if (!getinputstate(pm.seq))
+            break;
+        pm.interp_t += PM_CommandStep();
         pm.seq++;
+    }
+    input_angles = held_angles;
+    input_movevalues = held_movevalues;
+    input_timelength = held_timelength;
+    input_buttons = held_buttons;
+    input_impulse = held_impulse;
+    input_servertime = held_servertime;
 }
 
 static void RunDeadMovement(float endframe) {
@@ -1717,6 +1739,9 @@ static void RunDeadMovement(float endframe) {
     float held_solid = ent.solid;
     float held_buttons = input_buttons;
     vector held_movevalues = input_movevalues;
+    vector held_angles = input_angles;
+    float held_timelength = input_timelength;
+    float held_impulse = input_impulse, held_servertime = input_servertime;
 
     ent.movetype = MOVETYPE_TOSS;
     ent.solid = SOLID_NOT;
@@ -1724,7 +1749,15 @@ static void RunDeadMovement(float endframe) {
     input_buttons = 0;
     input_movevalues = '0 0 0';
     while (pm.seq <= endframe) {
+        if (!getinputstate(pm.seq))
+            break;
+        float step = PM_CommandStep();
+        // Fetch the recorded duration while suppressing movement and jump
+        // input, as the server does for the dead player.
+        input_buttons = 0;
+        input_movevalues = '0 0 0';
         PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), TRUE);
+        pm.interp_t += step;
         pm.seq++;
     }
 
@@ -1732,6 +1765,10 @@ static void RunDeadMovement(float endframe) {
     ent.solid = held_solid;
     input_buttons = held_buttons;
     input_movevalues = held_movevalues;
+    input_angles = held_angles;
+    input_timelength = held_timelength;
+    input_impulse = held_impulse;
+    input_servertime = held_servertime;
 }
 
 // End state:
@@ -1786,10 +1823,7 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         // it as it wanders.  A correction is announced before the command it
         // applies to, so we fold the same amount into the same place and our
         // chain stays identical to theirs.
-        float step = input_timelength;
-        if (pstate_server.pmove.cmd_clock_fix_seq &&
-            pm.seq == pstate_server.pmove.cmd_clock_fix_seq)
-            step += pstate_server.pmove.cmd_clock_fix;
+        float step = PM_CommandStep();
 
         // We have to apply this on the leading edge since INPUT_FRAME
         // modifications do not occur until the frame is finalized.

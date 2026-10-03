@@ -323,6 +323,7 @@ struct predict_tf_state {
         float jump_held;    // the move's debounce, PMF_JUMP_HELD
         float waterjump_time;
         float deadflag;     // corpse slowing starts after the dying animation
+        float pausetime;    // world-clock PreThink velocity reset expiry
         // The client's wire timestamp of the command that produced this
         // state, as the server saw it (engine field cmd_servertime).  Stamps
         // are chained by msec, so the client rebuilds the server's stamp for
@@ -899,6 +900,7 @@ void TFL_RecvPredictState() {
         COMM_PM(Float, waterjump_time);
 #endif
         COMM_PM(Byte, deadflag);
+        COMM_PM(Float, pausetime);
         // cmd_stamp_clock and the correction are sent above; this one really
         // is movement prediction and stays here.
         COMM_PM(Float, cmd_clock_skew);

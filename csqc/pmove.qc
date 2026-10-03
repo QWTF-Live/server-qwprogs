@@ -1009,16 +1009,11 @@ static float PM_ExplosionReaches(vector src, vector targ) {
     return FALSE;
 }
 
-// The gates TF_T_Damage applies before it pushes (combat.qc): a frozen player
-// -- TFSTATE_CANT_MOVE: planting or disarming a detpack, building, feigning,
-// a cease-fire spawn, an admin freeze -- one not walking (dead, feigning with
-// movetype none, noclip), and a cease-fire.  A conc launch has no such test on
-// the server, but TeamFortress_SetSpeed zeroes a frozen player's velocity on
-// every command, so the launch never moves them either.  All three inputs are
-// replicated; refusing here is a round trip of a push the server never made,
-// and a snap back when its state arrived without it.
-static float PM_PushAllowed() {
-    if (pstate_pred.tfstate & TFSTATE_CANT_MOVE)
+// Blast pushes use the combat path's CANT_MOVE gate. Conc launches use
+// T_RadiusBounce instead: planting/disarming is still WALK, and its speed is
+// zeroed when the freeze flag changes, not on every command after a launch.
+static float PM_PushAllowed(float bounce = FALSE) {
+    if (!bounce && (pstate_pred.tfstate & TFSTATE_CANT_MOVE))
         return FALSE;
     if (pstate_server.movetype != MOVETYPE_WALK)
         return FALSE;
@@ -1454,7 +1449,7 @@ static void PM_AddNudgeBounce(float itime, entity ent, float dmg) {
 }
 
 static void PM_NudgeBounce(PM_Nudge* nudge, entity ent, float back) {
-    if (!PM_PushAllowed())
+    if (!PM_PushAllowed(TRUE))
         return;
 
     KnockBlast b;
@@ -1978,10 +1973,18 @@ static void PM_RunQCMove(entity ent, float msec, float dead) {
     pm.waterjump_time = pmqc.waterjumptime;
 }
 
-static void RunPlayerPhysics() {
+static void RunPlayerPhysics(float command_step = 0) {
     entity ent = pm.ent;
 
     pm.last_vel_z = ent.velocity_z;
+    // PreThink uses world time, before PostThink warps onto the command clock;
+    // it runs once per command, whatever halves the move is cut into.
+    float world_time = pm.interp_t + (command_step ? command_step : input_timelength) -
+                       pstate_server.pmove.cmd_clock_skew;
+    float paused = !game_state.is_spectator &&
+        (world_time < pstate_server.pmove.pausetime || game_state.is_ceasefire);
+    if (paused)
+        ent.velocity = '0 0 0';
     // The builtin's own rounding of the command length to whole milliseconds.
     PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), FALSE);
 }
@@ -2133,7 +2136,7 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         vector ride_at = pm_ride_msg.at;
         vector ride_shift = pm.riding ? ride_at - PM_RidePos(pm.interp_t) : '0 0 0';
         ent.origin += ride_shift;
-        RunPlayerPhysics();
+        RunPlayerPhysics(step);
         if (pm.riding && (ent.flags & FL_ONGROUND) &&
             fabs(ent.origin_z - ride_at_z - pm.ride_hz) > 1)
             pm.riding = FALSE;   // stood on something else: off it

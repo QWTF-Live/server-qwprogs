@@ -16,6 +16,11 @@ static struct PMS_Data {
     float flags, pmove_flags;
     float seq, server_seq;
     float interp_t;
+    // Concussion advances with this movement lineage, including cached and
+    // error replays. The weapon predictor's scratch state is restored later.
+    ConcState conc_state;
+    int conc_prng;
+    float conc_tfstate, conc_cap_time;
     float waterjump_time;
     // Per nudge slot, the command its push landed on in the lineage that
     // produced this state -- so a replay resumed from it does not land the
@@ -45,6 +50,9 @@ static struct {
 
     float seq, server_seq;
     float interp_t;
+    ConcState conc_state;
+    int conc_prng;
+    float conc_tfstate, conc_cap_time;
     float waterjump_time;
     float last_nudge;
     float nudge_fired[PM_NUDGES];   // the running copy of the state's
@@ -433,6 +441,13 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     pmsd->seq = pm.seq;
     pmsd->server_seq = pm.server_seq;
     pmsd->interp_t = pm.interp_t;
+    pmsd->conc_state.next = pm.conc_state.next;
+    pmsd->conc_state.mag = pm.conc_state.mag;
+    pmsd->conc_state.next_push = pm.conc_state.next_push;
+    pmsd->conc_state.next_flip = pm.conc_state.next_flip;
+    pmsd->conc_prng = pm.conc_prng;
+    pmsd->conc_tfstate = pm.conc_tfstate;
+    pmsd->conc_cap_time = pm.conc_cap_time;
     pmsd->waterjump_time = pm.waterjump_time;
     for (float i = 0; i < PM_NUDGES; i++)
         pmsd->nudge_fired[i] = pm.nudge_fired[i];
@@ -461,6 +476,15 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     pm.seq = pmsd->seq;
     pm.server_seq = pmsd->server_seq;
     pm.interp_t = pmsd->interp_t;
+    // fteqcc 2023-01-15 drops the member offset when loading a nested
+    // struct through a pointer. Scalar member loads retain it correctly.
+    pm.conc_state.next = pmsd->conc_state.next;
+    pm.conc_state.mag = pmsd->conc_state.mag;
+    pm.conc_state.next_push = pmsd->conc_state.next_push;
+    pm.conc_state.next_flip = pmsd->conc_state.next_flip;
+    pm.conc_prng = pmsd->conc_prng;
+    pm.conc_tfstate = pmsd->conc_tfstate;
+    pm.conc_cap_time = pmsd->conc_cap_time;
     pm.waterjump_time = pmsd->waterjump_time;
     for (float i = 0; i < PM_NUDGES; i++)
         pm.nudge_fired[i] = pmsd->nudge_fired[i];
@@ -1723,9 +1747,8 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
     // tfstate bits -- so snapshot all of it and put it back.  The velocity a
     // stumble imparts is the output and deliberately survives.
     //
-    // Prediction still works because pstate_pred is reset wholesale from
-    // pstate_server each cycle, so every replay re-derives forward from the
-    // last authoritative state instead of accumulating on top of itself.
+    // Resume the concussion state that produced this lineage's velocity,
+    // rather than replaying its remaining commands with the snapshot's state.
     ConcState saved_conc      = pstate_pred.conc_state;
     float saved_prng_conc     = pstate_pred.prng_base[PRNG_CONC];
     float saved_tfstate       = pstate_pred.tfstate;
@@ -1746,6 +1769,12 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         RunDeadMovement(endframe);
         return;
     }
+
+    pstate_pred.conc_state = pm.conc_state;
+    pstate_pred.prng_base[PRNG_CONC] = pm.conc_prng;
+    pstate_pred.tfstate = (saved_tfstate & ~(TFSTATE_CONC | TFSTATE_CONC_CAP)) |
+                         pm.conc_tfstate;
+    pstate_pred.conc_cap_time = pm.conc_cap_time;
 
     ASSERTF_GT(pm.seq, 0);
 
@@ -1860,6 +1889,11 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
 
     // Add in anything that was applied after (for low packet rate protocols)
     input_angles = view_angles;
+
+    pm.conc_state = pstate_pred.conc_state;
+    pm.conc_prng = pstate_pred.prng_base[PRNG_CONC];
+    pm.conc_tfstate = pstate_pred.tfstate & (TFSTATE_CONC | TFSTATE_CONC_CAP);
+    pm.conc_cap_time = pstate_pred.conc_cap_time;
 
     pstate_pred.conc_state            = saved_conc;
     pstate_pred.prng_base[PRNG_CONC]  = saved_prng_conc;
@@ -2518,6 +2552,10 @@ void PM_ServerUpdate() {
     pm.server_seq = servercommandframe;
     pm.seq = pm.server_seq + 1;  // server state includes move
     pm.interp_t = pstate_server.server_time;
+    pm.conc_state = pstate_server.conc_state;
+    pm.conc_prng = pstate_server.prng_base[PRNG_CONC];
+    pm.conc_tfstate = pstate_server.tfstate & (TFSTATE_CONC | TFSTATE_CONC_CAP);
+    pm.conc_cap_time = pstate_server.conc_cap_time;
     pm.waterjump_time = pstate_server.pmove.waterjump_time;
 
     if (servercommandframe < rj_trace_until_seq)

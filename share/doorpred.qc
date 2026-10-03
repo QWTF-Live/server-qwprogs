@@ -18,13 +18,14 @@
 enumflags {
     DN_STATIC,  // model, bounds, travel, the trigger field
     DN_MOTION,  // where it is and the leg it is on, at a server time
-    DN_FIRES,   // whether this client's touch opens it (Activated, per viewer)
+    DN_FIRES,   // per-viewer trigger, movement and brush-touch eligibility
     DN_HELD,    // motion modifier: blocked on its current leg, no extra payload
     DN_PUSH,    // motion modifier: this viewer's pending native door impulse
 };
 const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
 
 enumflags { DNC_ONGROUND, DNC_HULL };
+enumflags { DNP_FIRES, DNP_COLLIDES, DNP_TOUCHES };
 
 .float dn_modelindex;
 .float dn_doornum;              // the door's own entity number
@@ -46,6 +47,8 @@ enumflags { DNC_ONGROUND, DNC_HULL };
 .vector dn_push_mins, dn_push_maxs;  // current native hull at the notification
 
 .float dn_fires;                // this client's touch opens it
+.float dn_collides;             // native movement dimensions include this brush
+.float dn_touches;              // native brush touch dimensions permit its callback
 
 // A pusher's think runs at the end of the frame its own clock reaches it in,
 // and the move that think starts begins with the next frame: a scheduled start
@@ -188,13 +191,22 @@ void EntUpdate_Door(float isnew) {
             }
             // This is velocity, not a position: coordinate quantisation
             // changes the impulse on every replay.
-            DCOMM(Float, dn_push_x);
-            DCOMM(Float, dn_push_y);
-            DCOMM(Float, dn_push_z);
+            DCOMMV(dn_push);
         }
     }
-    if (sf & DN_FIRES)
-        DCOMM(Byte, dn_fires);
+    if (sf & DN_FIRES) {
+#ifdef SSQC
+        float policy = (self.dn_fires ? DNP_FIRES : 0) |
+                       (self.dn_collides ? DNP_COLLIDES : 0) |
+                       (self.dn_touches ? DNP_TOUCHES : 0);
+        WriteByte(MSG_ENTITY, policy);
+#else
+        float policy = ReadByte();
+        self.dn_fires = (policy & DNP_FIRES) != 0;
+        self.dn_collides = (policy & DNP_COLLIDES) != 0;
+        self.dn_touches = (policy & DNP_TOUCHES) != 0;
+#endif
+    }
 #ifdef SSQC
     return TRUE;
 }

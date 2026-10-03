@@ -2117,6 +2117,8 @@ static void RunPlayerPhysics(float command_step = 0) {
         (world_time < pstate_server.pmove.pausetime ||
          game_state.is_ceasefire || getstatf(STAT_PAUSED));
     RunPlayerPreThink(paused, world_time);
+    if (DoorPred_Active())
+        DoorPred_SelectMove();
     // The builtin's own rounding of the command length to whole milliseconds.
     PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), FALSE);
     // The move's own reading of the fluid, for the next PreThink.
@@ -2209,6 +2211,8 @@ static void RunDeadPhysicsStep(float msec, float door_t) {
         return;
     }
     entity ent = pm.ent;
+    if (DoorPred_Active())
+        DoorPred_SelectMove();
     vector moved_from = ent.origin;
     input_timelength = msec * 0.001;
     PM_RunQCMove(ent, msec, TRUE);

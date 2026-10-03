@@ -18,6 +18,8 @@
 .float dn_pending_seq, dn_pending_gen; // a player: next command to consume the push
 .float dn_pending_onground;
 .vector dn_pending_push;
+.int dn_fires_mask[8];  // current activation results for up to 256 player slots
+.int dn_collides_mask[8], dn_touches_mask[8];
 
 // Native pusher physics runs after PostThink's movement snapshot. Its damage
 // impulse and ground state belong before the player's next command. Even a
@@ -97,6 +99,25 @@ float DoorNet_Customize() {
     return !DoorNet_Wanted(other);
 }
 
+static float DoorNet_Collides(entity d, entity viewer) {
+    // SV_MoveDimensionHit falls back to dimension_hit only when move is zero.
+    int mask = (int)(viewer.dimension_move ? viewer.dimension_move : viewer.dimension_hit);
+    return (mask & (int)d.dimension_solid) != 0;
+}
+
+static float DoorNet_BrushTouches(entity d, entity viewer) {
+    // A selected solid can block movement with its callback suppressed.
+    return ((int)viewer.dimension_solid & (int)d.dimension_hit) != 0;
+}
+
+static float DoorNet_TouchAllowed(entity field, entity viewer) {
+    // World_TouchLinks filters the player's solid dimension against the
+    // trigger's hit dimension before invoking door_trigger_touch.
+    if (!viewer.playerclass || !((int)viewer.dimension_solid & (int)field.dimension_hit))
+        return FALSE;
+    return Activated(field, viewer);
+}
+
 // The motion as of now: SendEntity runs as the snapshot is built, after the
 // frame's pusher physics, so `time` is the frame the door's origin belongs to.
 static void DoorNet_Capture(entity n, entity d, entity viewer) {
@@ -153,7 +174,9 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
         n.dn_push_maxs = viewer.maxs;
     }
 
-    n.dn_fires = viewer.playerclass && Activated(f, viewer);
+    n.dn_fires = DoorNet_TouchAllowed(f, viewer);
+    n.dn_collides = DoorNet_Collides(d, viewer);
+    n.dn_touches = DoorNet_BrushTouches(d, viewer);
 }
 
 float DoorNet_Send(entity viewer, float sf) {
@@ -183,6 +206,65 @@ void DoorNet_Blocked() {
         DoorNet_Changed();
     self.dn_stalled = TRUE;
     self.dn_block_ltime = self.ltime;
+}
+
+// The players a policy is computed for, listed once a frame and shared by
+// every door: the check used to walk every edict per door per frame, which
+// on a twenty-door map was most of a million classname compares a second
+// before any Activated() ran.  Slot word and bit come with them.
+static entity dn_viewer[256];
+static int dn_viewer_word[256], dn_viewer_bit[256];
+static int dn_viewers, dn_viewers_overflow;
+
+static void DoorNet_ListViewers() {
+    int count;
+    entity* players = find_list(classname, "player", EV_STRING, count);
+    dn_viewers = 0;
+    dn_viewers_overflow = FALSE;
+    for (int i = 0; i < count; i++) {
+        entity p = players[i];
+        if (!DoorNet_Wanted(p))
+            continue;
+        int slot = (int)num_for_edict(p) - 1;
+        if ((slot >> 5) >= 8 || dn_viewers >= dn_viewer.length) {
+            // Keep updates flowing if a server exceeds the cached slots.
+            dn_viewers_overflow = TRUE;
+            continue;
+        }
+        dn_viewer[dn_viewers] = p;
+        dn_viewer_word[dn_viewers] = slot >> 5;
+        dn_viewer_bit[dn_viewers] = 1i << (slot & 31);
+        dn_viewers++;
+    }
+}
+
+// A short-lived item grant or class/team change can fall entirely between
+// periodic refreshes. Compare activation and both native dimension predicates,
+// and dirty the policy only when a viewer's result changes.
+static void DoorNet_CheckPolicy(entity n, entity d) {
+    int fires[8], collides[8], touches[8];
+    entity field = d.owner.trigger_field;
+    if (dn_viewers_overflow)
+        n.SendFlags |= DN_FIRES;
+    for (int i = 0; i < dn_viewers; i++) {
+        entity p = dn_viewer[i];
+        int word = dn_viewer_word[i], bit = dn_viewer_bit[i];
+        if (DoorNet_TouchAllowed(field, p))
+            fires[word] |= bit;
+        if (DoorNet_Collides(d, p))
+            collides[word] |= bit;
+        if (DoorNet_BrushTouches(d, p))
+            touches[word] |= bit;
+    }
+    for (int i = 0; i < fires.length; i++) {
+        if (fires[i] != n.dn_fires_mask[i] ||
+            collides[i] != n.dn_collides_mask[i] || touches[i] != n.dn_touches_mask[i]) {
+            n.dn_fires_mask[i] = fires[i];
+            n.dn_collides_mask[i] = collides[i];
+            n.dn_touches_mask[i] = touches[i];
+            n.SendFlags |= DN_FIRES;
+        }
+    }
 }
 
 void DoorNet_Frame() {
@@ -218,6 +300,8 @@ void DoorNet_Frame() {
         dprint(sprintf("doorpred: %d of %d doors predicted\n", n, all));
     }
 
+    DoorNet_ListViewers();
+
     // Keep a held door current through its first successful move. A block
     // changes no leg, so release otherwise waits for the periodic refresh.
     for (entity c = find(world, classname, "door_net"); c; c = find(c, classname, "door_net")) {
@@ -226,15 +310,14 @@ void DoorNet_Frame() {
             continue;
         }
         entity d = c.dn_door;
+        DoorNet_CheckPolicy(c, d);
         if (d.dn_stalled && d.ltime > d.dn_block_ltime) {
             c.SendFlags |= DN_MOTION;
             d.dn_stalled = FALSE;
         }
     }
 
-    // Whether a touch fires a field depends on the viewer's team, class and
-    // items, and the motion on anything that moved a door without a leg change
-    // (a block): refresh both rather than chase every cause.
+    // Keep the periodic refresh as a backstop for motion and field updates.
     if (time >= next_refresh) {
         next_refresh = time + 1;
         for (entity c = find(world, classname, "door_net"); c; c = find(c, classname, "door_net"))

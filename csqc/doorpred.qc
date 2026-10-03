@@ -248,8 +248,23 @@ void DoorPred_BeginCommand() {
     dp_touch_serial++;
 }
 
-// A command's move, from `from` to where player physics left it, against every
-// door at server time t.  Player physics never had the doors, so this is the
+static float dp_move_selected[DP_MAX];
+
+// Which doors the move can meet: those this player collides with (movement
+// dimensions, independent of trigger and brush-touch permission).  The
+// server's move traces the world with no candidate list, so there is no
+// distance cutoff here either; native PM's 256-unit box was its own.
+void DoorPred_SelectMove() {
+    for (int i = 0; i < DP_MAX; i++) {
+        entity d = dp_door[i];
+        if (d)
+            dp_move_selected[i] = d.dn_collides;
+    }
+}
+
+// A command's move, from `from` to where player physics left it, against the
+// doors this player collides with, at server time t.  Player physics never
+// had them, so this is the
 // whole of the collision: stop on the face, slide the rest of the move along
 // it as the engine's slide move would, and take the speed into it away.
 void DoorPred_Clip(entity ent, vector from, float t) {
@@ -259,7 +274,7 @@ void DoorPred_Clip(entity ent, vector from, float t) {
     vector grow = '1 1 1' * DP_EPS;
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
-        if (!d)
+        if (!d || !dp_move_selected[i])
             continue;
         vector o = DoorPred_Pos(i, d, t);
         vector lo = o + d.dn_bmin - ent.maxs - grow;
@@ -283,7 +298,8 @@ void DoorPred_Clip(entity ent, vector from, float t) {
             ent.velocity -= n * into;
         // SV_RunCmd invokes brush touches after the completed collision move.
         // door_touch applies this before its activation/debounce checks.
-        if (pstate_pred.playerclass == PC_SPY && dp_touch_stamp[i] != dp_touch_serial) {
+        if (d.dn_touches && pstate_pred.playerclass == PC_SPY &&
+            dp_touch_stamp[i] != dp_touch_serial) {
             dp_touch_stamp[i] = dp_touch_serial;
             Feign_FuncTouch(ent, &pstate_pred.tfstate, FALSE);
         }

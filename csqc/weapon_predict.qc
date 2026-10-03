@@ -1793,15 +1793,15 @@ inline float get_phys_time(entity e) {
         // world got", which is not a quantity to guess at any more -- cmd_base
         // and first_phys_time are a pair, so the projectile's own clock and our
         // command chain convert into each other exactly.
-        static float last_self_time;
         float at;
         if (PM_Enabled() && e.has_cmd_base && e.first_phys_time)
             at = Proj_PhysTime(e, PM_CmdClock() + SERVER_FRAME_DT);
         else
             at = time + (clientcommandframe - servercommandframe - 1) * SERVER_FRAME_DT;
 
-        last_self_time = max(last_self_time, at);
-        return last_self_time;
+        // Monotonic for this projectile, independently of the order in which
+        // other projectiles are advanced or when their command bases started.
+        return max(e.phys_time, at);
     }
 }
 

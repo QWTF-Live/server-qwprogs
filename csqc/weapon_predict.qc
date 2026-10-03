@@ -1936,7 +1936,27 @@ float PP_PredrawActive() {
     return PREDRAW_AUTOADD;
 }
 
+static void PP_PredictKnock(entity proj, float cmd_time, float lead = 0) {
+    if (PM_Enabled() && proj.fire_cmd_time && proj.s_time &&
+        (proj.fpp.index == FPP_ROCKET || proj.fpp.index == FPP_INCENDIARY))
+        Phys_Sim(proj, proj.s_time + max(cmd_time - proj.fire_cmd_time, 0) + lead);
+}
+
+// Local copies are nonsolid and not returned by the movement replay's
+// findradius. Discover their knock before caching the command that consumes it.
+void PP_ForecastOwnedKnocks(float cmd_time) {
+    for (entity proj = predicted_projectiles; proj; proj = proj.pred_next) {
+        if (time <= proj.endtime)
+            PP_PredictKnock(proj, cmd_time);
+    }
+}
+
 float PP_PredrawPredicted() {
+    // The drawing clock can sit behind commands already shown by pmove. Keep
+    // rocket collision/knock prediction up to that command clock even before
+    // its visual start; s_time and fire_cmd_time are its paired bases.
+    PP_PredictKnock(self, PM_CmdClock(), SERVER_FRAME_DT);
+
     if (time < self.starttime || time > self.endtime) {
         if (time > self.endtime)
             PP_Cleanup(self);

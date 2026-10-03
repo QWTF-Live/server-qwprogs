@@ -1915,6 +1915,7 @@ float MatchNudge(PM_Nudge* n, float seq, float sitime, float eitime, float slack
 // already inside it.  A command is an interval we have actually predicted, at
 // both ends, and the rocket's position at either end follows from its own
 // straight path.
+void PP_ForecastOwnedKnocks(float cmd_time);
 static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float eitime) {
     // Cache construction and weapon sync also cover command intervals. Find
     // their impacts before caching movement past them. Error comparisons may
@@ -1924,6 +1925,7 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
     if (eitime <= sitime)
         return;
 
+    PP_ForecastOwnedKnocks(eitime + input_timelength + SERVER_FRAME_DT);
     entity e = findradius(ent.origin, 512);
     while (e) {
         entity next = e.chain;

@@ -2307,8 +2307,17 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
     float saved_tfstate       = pstate_pred.tfstate;
     float saved_conc_cap_time = pstate_pred.conc_cap_time;
 
+    // The error pass can stop at the authoritative command itself. A cache
+    // beyond its target must restart from the snapshot; no input is due when
+    // the chosen state already ends on that command.
+    if (pmsd == &pm_c && (endframe == pmsd->server_seq || endframe < pmsd->seq - 1))
+        pmsd = &pm_s;
+    if (endframe == pmsd->seq - 1) {
+        PM_ActivatePMS(pmsd);
+        return;
+    }
     if (pm.active_pmsd != pmsd || pm.seq > endframe) {
-        ASSERTF_GT(endframe, pm.server_seq);
+        ASSERTF_GE(endframe, pmsd->seq - 1);
         PM_ActivatePMS(pmsd);
     }
 
@@ -2946,6 +2955,11 @@ static void PM_UpdateLocalMovement() {
     if (game_state.is_ceasefire || clientcommandframe > pstate_server.seq + 63) {
         PM_ActivatePMS(&pm_s);
     } else {
+        // A weapon effect or held-blast packet can invalidate the lineage
+        // after PM_SyncTo has advanced it. Selecting pm_s alone does not
+        // rewind an already active pm_s; restart so the new schedule is run.
+        if (cache_invalidated)
+            PM_ActivatePMS(&pm_s);
         PM_RunMovement(SimPMSD(), clientcommandframe);
     }
 

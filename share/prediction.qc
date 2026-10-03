@@ -273,6 +273,20 @@ static float MAX_FILTER_ENTS = 4;
 // clears its own copy, so a repeat it already handled finds nothing to remove.
 static float kFilterSends = 3;
 
+#ifdef CSQC
+// CmdClock_Update's sum, in its order: the command's length, then the
+// correction it announced for this command, so both chains land on the same
+// float.  The length passes through as it is: both engines make
+// input_timelength as msec/1000.0f from the one byte in the command.
+float Predict_CommandClockEnd(float clock, float len, float fix) {
+    clock += len;
+    if (fix)
+        clock += fix;
+    return clock;
+}
+
+#endif
+
 struct predict_tf_state {
     int playerclass;
     int predict_flags, effects;

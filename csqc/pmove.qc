@@ -1991,11 +1991,11 @@ static void RunPlayerPhysics(float command_step = 0) {
 
 // Command-clock corrections change the chain, not the physics duration.
 static float PM_CommandStep() {
-    float step = input_timelength;
+    float fix = 0;
     if (pstate_server.pmove.cmd_clock_fix_seq &&
         pm.seq == pstate_server.pmove.cmd_clock_fix_seq)
-        step += pstate_server.pmove.cmd_clock_fix;
-    return step;
+        fix = pstate_server.pmove.cmd_clock_fix;
+    return Predict_CommandClockEnd(pm.interp_t, input_timelength, fix) - pm.interp_t;
 }
 
 // Server has us at MOVETYPE_NONE -- between pug rounds, and anywhere else it
@@ -2042,7 +2042,7 @@ static void RunDeadMovement(float endframe) {
     while (pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
-        float step = PM_CommandStep();
+        float step = PM_CommandStep(), duration = input_timelength;
         // Fetch the recorded duration while suppressing movement and jump
         // input, as the server does for the dead player.
         input_buttons = 0;
@@ -2051,7 +2051,7 @@ static void RunDeadMovement(float endframe) {
         // past the dying animation slows.
         if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
             Corpse_Slow(ent);
-        PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), TRUE);
+        PM_RunQCMove(ent, floor(duration * 1000 + 0.5), TRUE);
         pm.interp_t += step;
         pm.seq++;
     }

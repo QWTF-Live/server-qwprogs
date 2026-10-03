@@ -336,6 +336,7 @@ struct predict_tf_state {
         float waterjump_time;
         float deadflag;     // corpse slowing starts after the dying animation
         float pausetime;    // world-clock PreThink velocity reset expiry
+        float waterlevel, watertype;  // retained by native physics for PreThink
         // The client's wire timestamp of the command that produced this
         // state, as the server saw it (engine field cmd_servertime).  Stamps
         // are chained by msec, so the client rebuilds the server's stamp for
@@ -800,6 +801,7 @@ void WriteVector(float to, vector val) {
 }
 #else /* CSQC */
 float() ReadByte = #360;
+float() ReadChar = #361;
 float() ReadShort = #362;
 float() ReadCoord = #364;
 float() ReadAngle = #365;
@@ -915,6 +917,10 @@ void TFL_RecvPredictState() {
         pstate_server.pmove.flags &= ~PMW_JUMP_HELD;
         COMM_PM(Float, waterjump_time);
 #endif
+        // PreThink uses the previous physics result. Reclassifying its rounded
+        // wire origin can change swim eligibility at a fluid boundary.
+        COMM_PM(Byte, waterlevel);
+        COMM_PM(Char, watertype);
         COMM_PM(Byte, deadflag);
         COMM_PM(Float, pausetime);
         // cmd_stamp_clock and the correction are sent above; this one really

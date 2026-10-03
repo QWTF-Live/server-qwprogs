@@ -22,6 +22,7 @@ static struct PMS_Data {
     int conc_prng;
     float conc_tfstate, conc_cap_time;
     float waterjump_time;
+    float waterlevel, watertype;
     // Per nudge slot, the command its push landed on in the lineage that
     // produced this state -- so a replay resumed from it does not land the
     // push again.  Part of the state rather than a global: a replay that
@@ -54,6 +55,7 @@ static struct {
     int conc_prng;
     float conc_tfstate, conc_cap_time;
     float waterjump_time;
+    float waterlevel, watertype;
     float last_nudge;
     float nudge_fired[PM_NUDGES];   // the running copy of the state's
     float ride_ent, riding;         // and of its ride
@@ -441,6 +443,8 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     pmsd->conc_tfstate = pm.conc_tfstate;
     pmsd->conc_cap_time = pm.conc_cap_time;
     pmsd->waterjump_time = pm.waterjump_time;
+    pmsd->waterlevel = pm.waterlevel;
+    pmsd->watertype = pm.watertype;
     for (float i = 0; i < PM_NUDGES; i++)
         pmsd->nudge_fired[i] = pm.nudge_fired[i];
     pmsd->ride_ent = pm.ride_ent;
@@ -478,6 +482,8 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     pm.conc_tfstate = pmsd->conc_tfstate;
     pm.conc_cap_time = pmsd->conc_cap_time;
     pm.waterjump_time = pmsd->waterjump_time;
+    pm.waterlevel = pmsd->waterlevel;
+    pm.watertype = pmsd->watertype;
     for (float i = 0; i < PM_NUDGES; i++)
         pm.nudge_fired[i] = pmsd->nudge_fired[i];
     pm.ride_ent = pmsd->ride_ent;
@@ -1378,8 +1384,7 @@ static void PM_SupersedePredictedNudge(entity sent) {
         if (!ok_seq && n->src_fpp == FPP_HANDGRENADE &&
             sent.fpp.index == FPP_HANDGRENADE) {
             if (sent.blast_cmd_due) {
-                // fteqcc can drop the comparison in an assigned &&. A
-                // different grenade's due must not retire this prediction.
+                // A different grenade's due must not retire this prediction.
                 if (n->cmd_due)
                     ok_seq = fabs(n->cmd_due - sent.blast_cmd_due) < 0.001;
             } else
@@ -2032,6 +2037,43 @@ static void PM_RunQCMove(entity ent, float msec, float dead) {
     pm.waterjump_time = pmqc.waterjumptime;
 }
 
+// PlayerPreThink's movement-side work, once per command as the server runs
+// it -- the engine's hook calls PreThink once and leaves the halving of a
+// long command to the move.  Its clock is world time; PostThink alone uses
+// the command clock.
+static void RunPlayerPreThink(float paused, float door_t) {
+    entity ent = pm.ent;
+    if (!(pstate_pred.tfstate & TFSTATE_FEIGNED)) {
+        if (!(input_buttons & BUTTON_JUMP)) {
+            ent.flags |= FL_JUMPRELEASED;
+        } else if (!(ent.flags & FL_WATERJUMP)) {
+            if (pm.waterlevel >= 2) {
+                if (pm.watertype == CONTENT_WATER)
+                    ent.velocity.z = 100;
+                else if (pm.watertype == CONTENT_SLIME)
+                    ent.velocity.z = 80;
+                else
+                    ent.velocity.z = 50;
+            } else if ((ent.flags & FL_ONGROUND) && (ent.flags & FL_JUMPRELEASED)) {
+                ent.flags &= ~FL_JUMPRELEASED;
+                NB_ConcCapAction(ent, pstate_pred.playerclass,
+                                 &pstate_pred.tfstate, door_t,
+                                 &pstate_pred.conc_cap_time, kLand);
+                if ((pstate_pred.tfstate & TFSTATE_CONC) && pstate_pred.conc_state.mag)
+                    Conc_Jump(&pstate_pred.conc_state, ent);
+            }
+        }
+    }
+    if (pstate_pred.tfstate & TFSTATE_CONC) {
+        // WaterMove sees the fluid level left by the previous move.
+        ent.flags &= ~FL_INWATER;
+        if (pm.waterlevel)
+            ent.flags |= FL_INWATER;
+    }
+    if (paused)
+        ent.velocity = '0 0 0';
+}
+
 static void RunPlayerPhysics(float command_step = 0) {
     entity ent = pm.ent;
 
@@ -2042,10 +2084,12 @@ static void RunPlayerPhysics(float command_step = 0) {
                        pstate_server.pmove.cmd_clock_skew;
     float paused = !game_state.is_spectator &&
         (world_time < pstate_server.pmove.pausetime || game_state.is_ceasefire);
-    if (paused)
-        ent.velocity = '0 0 0';
+    RunPlayerPreThink(paused, world_time);
     // The builtin's own rounding of the command length to whole milliseconds.
     PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), FALSE);
+    // The move's own reading of the fluid, for the next PreThink.
+    pm.waterlevel = ent.waterlevel;
+    pm.watertype = ent.watertype;
 }
 
 // Command-clock corrections change the chain, not the physics duration.
@@ -2178,7 +2222,6 @@ static void RunDeadMovement(float endframe) {
 //   pmsd.seq --> endframe + 1
 static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
     entity ent = pm.ent;
-    // An assigned conjunction can retain only its first operand in fteqcc.
     // Error replays must not discover impacts or mutate projectile state.
     pm_final_pass = FALSE;
     if (endframe == clientcommandframe)
@@ -2195,7 +2238,7 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
     // Resume the concussion state that produced this lineage's velocity,
     // rather than replaying its remaining commands with the snapshot's state.
     ConcState saved_conc      = pstate_pred.conc_state;
-    float saved_prng_conc     = pstate_pred.prng_base[PRNG_CONC];
+    int saved_prng_conc       = pstate_pred.prng_base[PRNG_CONC];
     float saved_tfstate       = pstate_pred.tfstate;
     float saved_conc_cap_time = pstate_pred.conc_cap_time;
 
@@ -2286,21 +2329,8 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
             PM_ApplyNudges(ent, pm.seq, pm.interp_t, pm.interp_t + step, slack);
 
             if (pstate_pred.tfstate & TFSTATE_CONC) {
-                if (pointcontents(ent.origin) == CONTENT_WATER)
-                    ent.flags |= FL_INWATER;  // pmove doesn't usually maintain this.
-                                              //
-                if (!Conc_Update(&pstate_pred.conc_state, pm.ent,
-                        pm.interp_t + step, pm.interp_t)) {
-                    if ((ent.pmove_flags & PMF_JUMP_HELD))
-                        Conc_Jump(&pstate_pred.conc_state, ent);
-                }
-
-            }
-
-            if ((ent.pmove_flags & PMF_JUMP_HELD) && (pstate_pred.tfstate & TFSTATE_CONC_CAP)) {
-                NB_ConcCapAction(ent, pstate_pred.playerclass, &pstate_pred.tfstate,
-                                 pm.interp_t, &pstate_pred.conc_cap_time,
-                                 kLand);
+                Conc_Update(&pstate_pred.conc_state, pm.ent,
+                            pm.interp_t + step, pm.interp_t);
             }
         }
 
@@ -3005,6 +3035,8 @@ void PM_ServerUpdate() {
     pm.conc_tfstate = pstate_server.tfstate & (TFSTATE_CONC | TFSTATE_CONC_CAP);
     pm.conc_cap_time = pstate_server.conc_cap_time;
     pm.waterjump_time = pstate_server.pmove.waterjump_time;
+    pm.waterlevel = pstate_server.pmove.waterlevel;
+    pm.watertype = pstate_server.pmove.watertype;
 
     if (servercommandframe < rj_trace_until_seq)
         rj_trace("C: sv scf=%.0f svt=%.3f org=%v vel=%v\n",

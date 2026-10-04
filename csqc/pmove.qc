@@ -2060,7 +2060,9 @@ static void PM_RunQCMove(entity ent, float msec, float dead) {
 // the command clock.
 static void RunPlayerPreThink(float paused, float door_t) {
     entity ent = pm.ent;
-    if (!(pstate_pred.tfstate & TFSTATE_FEIGNED)) {
+    if (pstate_pred.tfstate & TFSTATE_FEIGNED) {
+        Feign_WaterMove(ent, &pm.waterlevel, &pm.watertype);
+    } else {
         if (!(input_buttons & BUTTON_JUMP)) {
             ent.flags |= FL_JUMPRELEASED;
         } else if (!(ent.flags & FL_WATERJUMP)) {
@@ -2138,12 +2140,28 @@ static void RunFrozenMovement(float endframe) {
     float held_timelength = input_timelength, held_buttons = input_buttons;
     float held_impulse = input_impulse, held_servertime = input_servertime;
 
-    ent.velocity = '0 0 0';
+    if (!(pstate_pred.tfstate & TFSTATE_FEIGNED))
+        ent.velocity = '0 0 0';
     while (pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
         PM_RecordViewBase();
-        pm.interp_t += PM_CommandStep();
+        float step = PM_CommandStep();
+        // Alive feigned PreThink still runs with MOVETYPE_NONE. Death keeps
+        // the feign bit, but PlayerDeathThink returns before the water action
+        // once the dying animation is over.
+        if ((pstate_pred.tfstate & TFSTATE_FEIGNED) &&
+            pstate_server.pmove.deadflag < DEAD_DEAD) {
+            Feign_WaterMove(ent, &pm.waterlevel, &pm.watertype);
+            float world_time = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
+            if (world_time < pstate_server.pmove.pausetime || game_state.is_ceasefire)
+                ent.velocity = '0 0 0';
+        }
+        pm.waterlevel = PM_GetWaterLevel(ent.origin, &pm.watertype);
+        if (pm.seq != clientcommandframe)
+            PMD_Record(pm.seq, ent.origin, ent.origin, ent.velocity,
+                       (ent.flags & FL_ONGROUND) ? 1 : 0, pm.waterlevel, 0);
+        pm.interp_t += step;
         pm.seq++;
     }
     input_angles = held_angles;

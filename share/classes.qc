@@ -167,6 +167,18 @@ void Conc_Stumble(entity ent, float stumble, float flip) {
     ent.velocity_y = rint(flip * ent.velocity_x + stumble);
 }
 
+// Feigned PreThink uses the fluid state retained by the preceding move.
+// Even at waterlevel one it forces a submerged state and a sinking velocity.
+void Feign_WaterMove(entity ent, float* depth, float* fluid) {
+    if (!*depth)
+        return;
+    if (*depth == 1) {
+        *fluid = CONTENT_WATER;
+        *depth = 3;
+    }
+    ent.velocity.z = -100;
+}
+
 void Conc_Jump(ConcState* cs, entity ent) {
     int bv = *prng_state(PRNG_CONC);
     float stumble = shared_crandom(PRNG_CONC) * cs->mag / 10;

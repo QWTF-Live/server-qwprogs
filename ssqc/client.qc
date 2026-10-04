@@ -3021,13 +3021,7 @@ void () PlayerPreThink = {
                 }
             }
         }
-        if (self.waterlevel) {
-            if (self.waterlevel == 1) {
-                self.watertype = -3;
-                self.waterlevel = 3;
-            }
-            self.velocity_z = -100;
-        }
+        Feign_WaterMove(self, &self.waterlevel, &self.watertype);
     } else {
         if (self.button2) {
             PlayerJump();

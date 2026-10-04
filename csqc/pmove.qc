@@ -1231,8 +1231,9 @@ void PM_ParseHeldBlast() {
     n->queued_after_seq = queued_seq;
     n->has_held_schedule = TRUE;
     n->src_no = source;
-    // The order packet precedes this one on the reliable stream. Keep its
-    // source identity so a later projectile update adopts this same nudge.
+    // The order notice precedes this one in the same datagram (Knock_SendOrder
+    // and Knock_SendBlast are always written together). Keep its source
+    // identity so a later projectile update adopts this same nudge.
     for (int i = 0; i < knock_orders.length; i++) {
         PM_KnockOrder* r = &knock_orders[i];
         if (r->order != order)

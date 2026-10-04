@@ -1082,7 +1082,22 @@ void T_Knock_Expire();
 
 .int knock_order;
 .entity knock_source; // identity only; the source may be removed before naming
+// The source's identity as the order notice first carried it, so the notice
+// can be sent again after the projectile is gone.
+.float knock_src_set, knock_src_birth, knock_src_fseq, knock_src_fpp, knock_src_cmd_due;
+.entity knock_src_owner;
 static int next_knock_order;
+
+// Every knock notice travels unreliably.  Each is due at the command after
+// the one in flight, give or take KNOCK_LEAD, and a QW server only replies to
+// a client packet, after running its commands: a reliable copy, held behind
+// another in flight or resent after a loss, arrives no sooner than a snapshot
+// that already acknowledges the due command -- where it is in the state, and
+// the reader drops the notice as stale.  Meanwhile the copies queued on the one
+// reliable message in flight, delaying everything else on it.  Lost with the
+// datagram, a notice is lost with the snapshot that came with it, which the
+// next one replaces.  Notices written in one frame share that datagram, so an
+// order and the held blast that relies on it arrive or are lost together.
 
 // Order belongs to the queued effect, not its projectile's spawn or packet
 // arrival. Send it immediately; an impact can remove the projectile before
@@ -1090,23 +1105,31 @@ static int next_knock_order;
 void Knock_SendOrder(entity k, entity source) {
     if (!source || !ClientPred_Enabled(k.owner, CSQC_PMOVE))
         return;
+    if (!k.knock_src_set) {
+        k.knock_src_set = TRUE;
+        k.knock_src_birth = source.created_at;
+        k.knock_src_owner = source.owner;
+        k.knock_src_fseq = source.fire_seq;
+        k.knock_src_fpp = source.fpp.index;
+        k.knock_src_cmd_due = source.blast_cmd_due;
+    }
     msg_entity = k.owner;
     WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
     WriteByte(MSG_MULTICAST, MSG_PM_KNOCK_ORDER);
     WriteInt(MSG_MULTICAST, k.knock_order);
     WriteEntity(MSG_MULTICAST, source);
-    WriteFloat(MSG_MULTICAST, source.created_at);
-    WriteEntity(MSG_MULTICAST, source.owner);
-    WriteFloat(MSG_MULTICAST, source.fire_seq);
-    WriteByte(MSG_MULTICAST, source.fpp.index);
-    WriteFloat(MSG_MULTICAST, source.blast_cmd_due);
+    WriteFloat(MSG_MULTICAST, k.knock_src_birth);
+    WriteEntity(MSG_MULTICAST, k.knock_src_owner);
+    WriteFloat(MSG_MULTICAST, k.knock_src_fseq);
+    WriteByte(MSG_MULTICAST, k.knock_src_fpp);
+    WriteFloat(MSG_MULTICAST, k.knock_src_cmd_due);
     WriteByte(MSG_MULTICAST, k.knock_kind == KK_BLAST);
     if (k.knock_kind == KK_BLAST) {
         WriteShort(MSG_MULTICAST, k.knock_flags);
         WriteFloat(MSG_MULTICAST, k.knock_ratio);
         WriteFloat(MSG_MULTICAST, k.knock_spawn_gen);
     }
-    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+    multicast('0 0 0', MULTICAST_ONE_NOSPECS);
 }
 
 // A queued blast must survive its projectile disappearing before the client
@@ -1136,15 +1159,29 @@ void Knock_SendBlast(entity k, entity source) {
     WriteFloat(MSG_MULTICAST, k.origin_x);
     WriteFloat(MSG_MULTICAST, k.origin_y);
     WriteFloat(MSG_MULTICAST, k.origin_z);
-    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+    multicast('0 0 0', MULTICAST_ONE_NOSPECS);
 }
 
 // A native contact outside a command changes velocity before the next move.
 // Contacts within a command are already in that command's predict snapshot;
 // announcing those as another pre-move impulse would apply them twice.
+// The existing packet describes a native impulse, independent of its source.
+// Due at the very next command, so above all it must not wait behind the
+// reliable stream; the reader rejects duplicates and acknowledged or
+// stale-life hits.
 void Knock_SendSentryHit(entity targ, entity source, vector impulse, float moment) {
-    if (!source || source.weapon != DMSG_SENTRYGUN_ROCKET || targ.pm_in_command ||
+    if (!source || targ.pm_in_command ||
         !ClientPred_Enabled(targ, CSQC_PMOVE))
+        return;
+    float nail = FALSE;
+    if (source.fpp.index == FPP_NAIL || source.fpp.index == FPP_SUPER_NAIL)
+        if (source.weapon == DMSG_NAILGUN || source.weapon == DMSG_SNAILGUN)
+            nail = TRUE;
+    if (source.weapon != DMSG_SENTRYGUN_ROCKET && !nail)
+        return;
+    // Every hit is another's knock, and the reader drops them all unless the
+    // client predicts those (PM_KnockOther): do not send what it will discard.
+    if (!ClientPred_Enabled(targ, CSQC_KNOCK_OTHER))
         return;
     msg_entity = targ;
     WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
@@ -1157,7 +1194,7 @@ void Knock_SendSentryHit(entity targ, entity source, vector impulse, float momen
     WriteFloat(MSG_MULTICAST, impulse_x);
     WriteFloat(MSG_MULTICAST, impulse_y);
     WriteFloat(MSG_MULTICAST, impulse_z);
-    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+    multicast('0 0 0', MULTICAST_ONE_NOSPECS);
 }
 
 // The due time on this player's own command clock, which is the clock their
@@ -1378,10 +1415,14 @@ void PlayerKnock_Apply() {
         if (k.knock_cmd_due && time >= k.knock_cmd_due) {
             k.forward_knock = time + KNOCK_LEAD;
             k.knock_cmd_due = 0;
-            // A late initial notification may arrive after the naming
-            // command was acknowledged. Send its final anchor as well.
-            if (k.knock_kind == KK_BLAST || k.knock_kind == KK_BOUNCE)
+            // The provisional notice may have been lost, or may arrive after
+            // the naming command was acknowledged: send the final anchor, and
+            // its order with it, so the held blast never arrives without the
+            // order it takes the source's identity from.
+            if (k.knock_kind == KK_BLAST || k.knock_kind == KK_BOUNCE) {
+                Knock_SendOrder(k, k.knock_source);
                 Knock_SendBlast(k, k.knock_source);
+            }
         }
         if (time >= k.forward_knock) {
             self = k;

@@ -70,6 +70,17 @@ static float DoorNet_Eligible(entity d) {
     return TRUE;
 }
 
+// Entity references survive removal until the slot is reused. Check both
+// liveness and the backlink so a companion cannot adopt a new entity there.
+static float DoorNet_Valid(entity n) {
+    if (!n || wasfreed(n))
+        return FALSE;
+    entity d = n.dn_door;
+    if (!d || wasfreed(d))
+        return FALSE;
+    return d.dn_net == n;
+}
+
 // Asked for, and the movement replay that does the colliding is running: it
 // is switched on from the same userinfo, and only for a player.
 float DoorNet_Wanted(entity pl) {
@@ -80,6 +91,9 @@ float DoorNet_Wanted(entity pl) {
 // The engine copy, for everyone but a client drawing and colliding with its own.
 // A demo is built with other == world, and keeps it.
 float DoorNet_Customize() {
+    // With no companion the engine copy supplies both drawing and collision.
+    if (!DoorNet_Valid(self.dn_net) || self.dn_net.dn_door != self)
+        return TRUE;
     return !DoorNet_Wanted(other);
 }
 
@@ -139,6 +153,8 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
 }
 
 float DoorNet_Send(entity viewer, float sf) {
+    if (!DoorNet_Valid(self))
+        return FALSE;
     if (!DoorNet_Wanted(viewer))
         return FALSE;   // and removed from a client that stopped asking
     DoorNet_Capture(self, self.dn_door, viewer);
@@ -201,6 +217,10 @@ void DoorNet_Frame() {
     // Keep a held door current through its first successful move. A block
     // changes no leg, so release otherwise waits for the periodic refresh.
     for (entity c = find(world, classname, "door_net"); c; c = find(c, classname, "door_net")) {
+        if (!DoorNet_Valid(c)) {
+            dremove(c);
+            continue;
+        }
         entity d = c.dn_door;
         if (d.dn_stalled && d.ltime > d.dn_block_ltime) {
             c.SendFlags |= DN_MOTION;

@@ -94,6 +94,10 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
     n.dn_pos2 = d.pos2;
     n.dn_speed = d.speed;
     n.dn_wait = d.wait;
+    // An ordinary owner can have a toggle leaf. door_fire opens the group,
+    // but door_hit_top checks the leaf's flag and never schedules its close.
+    if (d.spawnflags & 32)
+        n.dn_wait = -1;
     n.dn_bmin = d.mins;
     n.dn_bmax = d.maxs;
     n.dn_fmin = f.absmin;

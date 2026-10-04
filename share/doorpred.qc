@@ -110,9 +110,14 @@ float DoorNet_ServerPhase(entity d, float t, float close_at) {
 }
 
 // One body for both directions, as the predict state and projectiles are.
+// Door poses and bounds determine exact brush contact. Coordinate rounding
+// can remove an overlap before the native recovery nudge sees it.
+#define DCOMMV(_field) \
+    DCOMM(Float, _field##_x); \
+    DCOMM(Float, _field##_y); \
+    DCOMM(Float, _field##_z)
 #ifdef SSQC
 #define DCOMM(_type, _field) Write##_type(MSG_ENTITY, self.##_field)
-#define DCOMMV(_field) WriteVector(MSG_ENTITY, self.##_field)
 float DoorNet_Write(float sf) {
     sf &= DN_ALL;
     if ((sf & DN_MOTION) && self.dn_held)
@@ -124,7 +129,6 @@ float DoorNet_Write(float sf) {
     WriteByte(MSG_ENTITY, sf);
 #else
 #define DCOMM(_type, _field) self.##_field = Read##_type()
-#define DCOMMV(_field) self.##_field = ReadVector(0, '0 0 0')
 void DoorPred_Updated(entity d, float isnew, float sf);
 void EntUpdate_Door(float isnew) {
     float sf = ReadByte();

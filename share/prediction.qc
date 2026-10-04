@@ -121,9 +121,7 @@ enumflags {
 // shooter's own push from this projectile is due at fire_cmd_time plus the
 // projectile's travel, computed the same way on both sides.
 .float fire_cmd_time;
-// Physics clock right after the static projection (the clock s_origin was set at).
-.float s_time;
-.float has_cmd_base;    // this projectile carries a per-viewer explosion clock base
+.float has_cmd_base;    // this projectile carries a per-viewer flight clock base
 
 // How many commands ahead a correction lands.  It has to clear everything the
 // client has already predicted: it runs about eight commands ahead of what we
@@ -1455,9 +1453,10 @@ void FOProj_Finalize(entity mis) {
     // Set here rather than at spawn, where the owner is not attached yet.
     mis.fire_seq = mis.owner.cmd_sequence;
 
-    // Only what can push someone: a nail has no explosion to schedule.
-    if (FPP_IsGrenade(fpp_type) || fpp_type == FPP_ROCKET || fpp_type == FPP_INCENDIARY)
-        Proj_StampViewers(mis);
+    // Flight uses this pair too. Without it, incoming nails and other shots
+    // fall back to counting outstanding commands as fixed 77 FPS frames,
+    // which leaves their collisions behind the server at low client FPS.
+    Proj_StampViewers(mis);
 #endif
     // We explicitly do not use newmis.  Newmis internally implements a fixed
     // 50m forward of physics handling (equivalent to our projection below)

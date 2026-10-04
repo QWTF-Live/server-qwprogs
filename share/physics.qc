@@ -4,6 +4,7 @@ static const float phys_tic = 0.005;
 
 .float phys_time;  // Current physics time
 .float impact_phys_time;  // phys time of the impact whose .touch is running, else 0
+.float s_time;     // native flight anchor: physics clock when s_origin was set
 
 enumflags {
     PHYSF_CONSUME_ALL,
@@ -88,6 +89,7 @@ DEFCVAR_FLOAT(fo_phys_debug, 0);
 
 .float phys_sim_last;
 .float phys_sim_voided_at;
+.float phys_ended_at;       // actual client flight's collision time, before speculative stepping
 var float phys_sim_dt;
 
 // Native forward projection rewinds players, but holds doors at the fire
@@ -104,6 +106,9 @@ static void Phys_Impact(entity e, float dt, float phys_flags) {
     other = trace_ent;
     if (other.solid == SOLID_NOT)
         return;
+
+    if (!(phys_flags & PHYSF_SIM) && e.movetype == MOVETYPE_FLYMISSILE)
+        e.phys_ended_at = e.phys_time + dt;
 
     // As the server's copy of this function: a projectile that ends in the
     // sky is gone, with no blast.  Ours went off against the sky brush and
@@ -154,7 +159,18 @@ static inline float get_gravity() { return cvar("sv_gravity"); }
 // Where a straight-flying projectile is at time t on its own clock.  Its path
 // is a line, so this needs no simulation and no stepping -- which is what lets
 // both sides ask about an instant neither of them has stepped to.
+#ifdef CSQC
+vector Proj_OrgAt(entity e, float t) {
+#else
 inline vector Proj_OrgAt(entity e, float t) {
+#endif
+#ifdef CSQC
+    // A local collision freezes origin while Phys_Advance still advances its
+    // clock. Keep the incoming line anchored to the last native position;
+    // otherwise replaying an earlier command shifts the whole flight.
+    if (e.entnum && e.s_time)
+        return e.s_origin + e.velocity * (t - e.s_time);
+#endif
     return e.origin + e.velocity * (t - e.phys_time);
 }
 
@@ -413,7 +429,9 @@ float Phys_Init(entity e, float target_time, float delta, float phys_flags) {
 #ifdef CSQC
 void Phys_Sim(entity e, float target_time = 0) {
     // TODO: Unvoid+undo if we make it past the void point.
-    if (e.phys_sim_voided_at)
+    // A real advance may already have ended the flight. Simulating that
+    // state would clear its void flag below and deliver its impact again.
+    if (e.voided || e.phys_sim_voided_at)
         return;
 
     float min_gran = 0;

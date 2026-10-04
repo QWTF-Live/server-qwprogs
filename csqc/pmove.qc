@@ -1835,7 +1835,9 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
     entity e = findradius(ent.origin, 512);
     while (e) {
         entity next = e.chain;
-        if (e.entnum && !e.voided && e.movetype == MOVETYPE_FLYMISSILE &&
+        if (e.entnum && (!e.voided || (e.phys_ended_at && !e.hit_self)) &&
+            (e.fpp.index == FPP_ROCKET || e.fpp.index == FPP_INCENDIARY) &&
+            e.movetype == MOVETYPE_FLYMISSILE &&
             e.owner != pengine.player_ent && e.has_cmd_base && e.first_phys_time &&
             e.velocity != '0 0 0') {
             // Where the rocket is at this command's two ends, on its own clock.
@@ -1845,6 +1847,14 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
             float frac;
             if (p1 > e.first_phys_time &&
                 Proj_Crosses(a, b, from_org, ent.origin, ent.mins, ent.maxs, &frac)) {
+                float hit_at = p0 + (p1 - p0) * frac;
+                // Drawing may already have advanced this copy into a wall.
+                // A prior player crossing replaces that collision; a crossing
+                // beyond it cannot pass through the brush that ended flight.
+                if (e.phys_ended_at && hit_at > e.phys_ended_at + 0.0001) {
+                    e = next;
+                    continue;
+                }
                 vector hit = a + (b - a) * frac;
                 rj_trace("C: self-hit seq=%.0f frac=%.3f span=%.4f->%.4f",
                          (float)pm.seq, frac, sitime, eitime);
@@ -1855,10 +1865,9 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
                 e.voided = TRUE;
                 e.hit_self = TRUE;
                 setorigin(e, hit);
-                // The sim may already have scheduled this rocket's blast
-                // against the wall behind us: Phys_Sim restores voided after a
-                // sim impact, so the entity was still tested here.  A rocket
-                // that stopped on us never reaches that wall, and nothing else
+                // Flight may already have scheduled this rocket's blast
+                // against the wall behind us. A rocket that stopped on us
+                // never reaches that wall, and nothing else
                 // retired that nudge -- both fired until the server's filter
                 // took them at the ack, a point-blank wall blast on top of the
                 // hit for a round trip.
@@ -1870,7 +1879,7 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
                     cache_invalidated = TRUE;
                     nudges_added = TRUE;
                 }
-                PM_AddSimExplosion(p0 + (p1 - p0) * frac, e);
+                PM_AddSimExplosion(hit_at, e);
             }
         }
         e = next;

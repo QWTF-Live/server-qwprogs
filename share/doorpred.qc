@@ -20,6 +20,7 @@ enumflags {
     DN_MOTION,  // where it is and the leg it is on, at a server time
     DN_FIRES,   // whether this client's touch opens it (Activated, per viewer)
     DN_HELD,    // motion modifier: blocked on its current leg, no extra payload
+    DN_PUSH,    // motion modifier: this viewer's pending native door impulse
 };
 const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
 
@@ -38,6 +39,8 @@ const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
 .float dn_close;                // a door at the top: server time it starts down, 0 if never
 .float dn_fieldready;           // server time the field will fire again (its debounce)
 .float dn_held;                 // a native block stopped its clock on this leg
+.float dn_push_seq, dn_push_gen, dn_push_onground;
+.vector dn_push;                // accumulated native impulse before dn_push_seq
 
 .float dn_fires;                // this client's touch opens it
 
@@ -114,6 +117,9 @@ float DoorNet_Write(float sf) {
     sf &= DN_ALL;
     if ((sf & DN_MOTION) && self.dn_held)
         sf |= DN_HELD;
+    if (sf & DN_MOTION)
+        if (self.dn_push_seq)
+            sf |= DN_PUSH;
     WriteByte(MSG_ENTITY, ENT_DOOR);
     WriteByte(MSG_ENTITY, sf);
 #else
@@ -148,6 +154,21 @@ void EntUpdate_Door(float isnew) {
         DCOMM(Float, dn_rem);
         DCOMM(Float, dn_close);
         DCOMM(Float, dn_fieldready);
+#ifdef CSQC
+        self.dn_push_seq = self.dn_push_gen = 0;
+        self.dn_push_onground = 0;
+        self.dn_push = '0 0 0';
+#endif
+        if (sf & DN_PUSH) {
+            DCOMM(Float, dn_push_seq);
+            DCOMM(Float, dn_push_gen);
+            DCOMM(Byte, dn_push_onground);
+            // This is velocity, not a position: coordinate quantisation
+            // changes the impulse on every replay.
+            DCOMM(Float, dn_push_x);
+            DCOMM(Float, dn_push_y);
+            DCOMM(Float, dn_push_z);
+        }
     }
     if (sf & DN_FIRES)
         DCOMM(Byte, dn_fires);

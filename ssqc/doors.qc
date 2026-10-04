@@ -2,6 +2,7 @@
 void () door_go_down;
 void () door_go_up;
 void (entity pe_player, float dontstopdead) Spy_CheckForFuncTouch;
+void DoorNet_RecordPush(entity victim, vector impulse);
 
 void () door_blocked = {
     DoorNet_Blocked();
@@ -17,7 +18,10 @@ void () door_blocked = {
         dremove(other);
         return;
     }
-    T_Damage(other, self, self, self.dmg);
+    entity victim = other;
+    vector push_before = victim.velocity;
+    T_Damage(victim, self, self, self.dmg);
+    DoorNet_RecordPush(victim, victim.velocity - push_before);
 
     if (self.wait >= 0 && self.forcecloseonblock == 0) {
         if (self.state == STATE_DOWN)

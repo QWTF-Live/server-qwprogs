@@ -15,6 +15,41 @@
 .entity dn_door;        // a companion: its door
 .vector dn_legfrom;     // a door: where the leg it is on started
 .float dn_stalled, dn_block_ltime; // a block holds its local clock until it moves
+.float dn_pending_seq, dn_pending_gen; // a player: next command to consume the push
+.float dn_pending_onground;
+.vector dn_pending_push;
+
+// Native pusher physics runs after PostThink's movement snapshot. Its damage
+// impulse and ground state belong before the player's next command. Even a
+// zero impulse can leave the floor flag cleared after pusher rollback.
+// Accumulate on the player, so multiple doors do not overwrite one another.
+//
+// A player held in a crushing door is pushed every pusher frame, and each
+// frame changes the sum the next command will consume, so every one of those
+// frames is a real change the victim's client needs.  SendFlags are per
+// entity, though: the other door-predicting clients get the motion block
+// those frames too, with nothing new in it -- some 50 bytes a frame for as
+// long as the victim lasts in there, which is seconds at most.  Carrying the
+// push by a per-player message instead would spare them; not done.
+void DoorNet_RecordPush(entity victim, vector impulse) {
+    if (!self.dn_net || victim.classname != "player")
+        return;
+    float seq = victim.cmd_sequence + 1;
+    float changed = impulse != '0 0 0';
+    if (victim.dn_pending_seq != seq || victim.dn_pending_gen != victim.spawn_gen) {
+        victim.dn_pending_push = '0 0 0';
+        victim.dn_pending_seq = seq;
+        victim.dn_pending_gen = victim.spawn_gen;
+        changed = TRUE;
+    }
+    victim.dn_pending_push += impulse;
+    float onground = (victim.flags & FL_ONGROUND) != 0;
+    if (victim.dn_pending_onground != onground)
+        changed = TRUE;
+    victim.dn_pending_onground = onground;
+    if (changed)
+        self.dn_net.SendFlags |= DN_MOTION;
+}
 
 // Could a player stand on the door's top face with the door at `at`?
 static float DoorNet_Standable(entity d, vector at) {
@@ -84,6 +119,17 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
     if (d.state == STATE_TOP && d.think == door_go_down && d.nextthink > d.ltime)
         n.dn_close = time + d.nextthink - d.ltime;
     n.dn_fieldready = f.attack_finished;
+
+    n.dn_push_seq = n.dn_push_gen = 0;
+    n.dn_push_onground = 0;
+    n.dn_push = '0 0 0';
+    if (viewer.dn_pending_seq == viewer.cmd_sequence + 1 &&
+        viewer.dn_pending_gen == viewer.spawn_gen) {
+        n.dn_push_seq = viewer.dn_pending_seq;
+        n.dn_push_gen = viewer.dn_pending_gen;
+        n.dn_push = viewer.dn_pending_push;
+        n.dn_push_onground = (viewer.flags & FL_ONGROUND) != 0;
+    }
 
     n.dn_fires = viewer.playerclass && Activated(f, viewer);
 }

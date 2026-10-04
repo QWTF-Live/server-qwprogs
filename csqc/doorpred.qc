@@ -47,14 +47,21 @@ static const float DP_EPS = 0.03125;    // DIST_EPSILON: how far short of a plan
 // what the engine's networked entities count as, so not that.
 const float DP_DIM = 2;      // shared with the move in pmove.qc
 
+void PM_DoorPushSnapshot(entity d);
+void PM_ClearDoorPush();
+
 void DoorPred_Removed() {
     if (self.dp_slot) {
         dp_door[self.dp_slot - 1] = world;
         dp_count--;
+        if (!dp_count)
+            PM_ClearDoorPush();
     }
 }
 
 void DoorPred_Updated(entity d, float isnew, float sf) {
+    if (sf & DN_MOTION)
+        PM_DoorPushSnapshot(d);
     if (!d.dp_slot) {
         float i;
         for (i = 0; i < DP_MAX; i++)

@@ -550,6 +550,48 @@ static vector PM_RidePos(float t) {
 }
 
 static float cache_invalidated;
+
+static float pm_door_push_t, pm_door_push_seq, pm_door_push_gen;
+static float pm_door_push_onground;
+static vector pm_door_push;
+
+void PM_ClearDoorPush() {
+    if (pm_door_push_seq)
+        cache_invalidated = TRUE;
+    pm_door_push_t = pm_door_push_seq = pm_door_push_gen = 0;
+    pm_door_push_onground = 0;
+    pm_door_push = '0 0 0';
+}
+
+// Every companion carries the same per-viewer total. Only the freshest
+// reference can replace it, including a zero once the server consumed it.
+void PM_DoorPushSnapshot(entity d) {
+    if (d.dn_tref < pm_door_push_t)
+        return;
+    pm_door_push_t = d.dn_tref;
+    if (pm_door_push_seq == d.dn_push_seq &&
+        pm_door_push_gen == d.dn_push_gen && pm_door_push == d.dn_push &&
+        pm_door_push_onground == d.dn_push_onground)
+        return;
+    if (pm_door_push_seq || d.dn_push_seq)
+        cache_invalidated = TRUE;
+    pm_door_push_seq = d.dn_push_seq;
+    pm_door_push_gen = d.dn_push_gen;
+    pm_door_push = d.dn_push;
+    pm_door_push_onground = d.dn_push_onground;
+}
+
+static void PM_ApplyDoorPush(entity ent, float seq) {
+    if (seq == pm_door_push_seq &&
+        pm_door_push_gen == getstatf(STAT_SPAWN_GEN) && DoorPred_Active()) {
+        ent.velocity += pm_door_push;
+        // Pusher rollback can clear the floor flag after the preceding move.
+        // The next PreThink must see that state before deciding to jump.
+        ent.flags &= ~FL_ONGROUND;
+        if (pm_door_push_onground)
+            ent.flags |= FL_ONGROUND;
+    }
+}
 // Frame and time of the previous server update, for judging nudge expiry in
 // the error pass's prior replay as it stood when that prediction was shown.
 static int pm_prev_update_seq;
@@ -2063,6 +2105,9 @@ static void RunDeadMovement(float endframe) {
         PM_RecordViewBase();
         float step = PM_CommandStep(), duration = input_timelength;
         vector moved_from = ent.origin;
+        // A lethal crush is announced for the new death generation too.
+        if (pm.seq != clientcommandframe)
+            PM_ApplyDoorPush(ent, pm.seq);
         // Fetch the recorded duration while suppressing movement and jump
         // input, as the server does for the dead player.
         input_buttons = 0;
@@ -2159,8 +2204,10 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
             PM_InputFrame();
 
         vector pm_moved_from = ent.origin;
-        if (pm.seq != clientcommandframe)
+        if (pm.seq != clientcommandframe) {
             PM_ApplySentryHits(ent, pm.seq);
+            PM_ApplyDoorPush(ent, pm.seq);
+        }
 
         // On a pusher: run the command where the snapshot has it.  Unknown
         // (no position for this snapshot) is the old behaviour, not a guess.

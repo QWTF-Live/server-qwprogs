@@ -138,6 +138,8 @@ void EntUpdate_Door(float isnew) {
         DCOMM(Float, dn_wait);
         DCOMMV(dn_bmin);
         DCOMMV(dn_bmax);
+        // Trigger contact is inclusive at the linked hull boundary. Rounding
+        // these bounds to coordinates can turn an exact touch into a miss.
         DCOMMV(dn_fmin);
         DCOMMV(dn_fmax);
     }

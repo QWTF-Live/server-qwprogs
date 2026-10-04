@@ -2317,7 +2317,7 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
                 dp_debug_last = pm.seq;
             }
             DoorPred_Clip(ent, pm_moved_from, door_t);
-            DoorPred_Touch(ent, pm_moved_from, door_t);
+            DoorPred_Touch(ent, door_t);
             if (pm.seq != clientcommandframe)
                 DoorPred_DebugShown(pm.seq, ent.origin);
         }

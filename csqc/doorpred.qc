@@ -5,7 +5,7 @@
 //
 //  - Each replayed command meets the door where the door is at that command's
 //    time (DoorPred_Clip), which is what the server's command does.
-//  - A command whose sweep touches the door's field starts it opening at that
+//  - A movement step ending in the door's field starts it opening at that
 //    command's time (DoorPred_Touch), as the server will when the command
 //    arrives -- so the door starts where it does at no ping, not a round trip
 //    later.  The server's motion replaces ours when it arrives.
@@ -194,9 +194,6 @@ void DoorPred_RestoreAfterTrace() {
     }
 }
 
-// A field is touched the way a pad is: entering, crossing or staying in it.
-float PM_SegHitsBox(vector a, vector b, vector lo, vector hi);   // pmove.qc
-
 // The segment a -> b against the box [lo, hi] (the door grown by the player's
 // box and by DP_EPS): the fraction it enters at and that face's outward normal.
 // Resting on the face -- where the last command's clip left us -- enters at 0.
@@ -283,10 +280,10 @@ void DoorPred_Clip(entity ent, vector from, float t) {
     ent.origin = to;
 }
 
-// The command swept from `from` to where it ended, at server time t: does it
-// fire a door's field, and what does that do to the door?  door_trigger_touch
-// and door_go_up, with the field's one-second debounce.
-void DoorPred_Touch(entity ent, vector from, float t) {
+// Native player physics links the final hull and touches overlapping fields
+// after each movement step. Crossing a field without ending in it does not
+// fire it. Mirror door_trigger_touch and the field's one-second debounce.
+void DoorPred_Touch(entity ent, float t) {
     const vector margin = '1 1 1';  // the engine grows both boxes a unit when linking
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
@@ -294,7 +291,9 @@ void DoorPred_Touch(entity ent, vector from, float t) {
             continue;
         vector lo = d.dn_fmin - ent.maxs - margin;
         vector hi = d.dn_fmax - ent.mins + margin;
-        if (!PM_SegHitsBox(from, ent.origin, lo, hi))
+        if (ent.origin.x < lo.x || ent.origin.x > hi.x ||
+            ent.origin.y < lo.y || ent.origin.y > hi.y ||
+            ent.origin.z < lo.z || ent.origin.z > hi.z)
             continue;
         if (t < max(d.dn_fieldready, dp_pred_ready[i]))
             continue;

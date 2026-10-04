@@ -2093,6 +2093,25 @@ static void RunFrozenMovement(float endframe) {
     input_servertime = held_servertime;
 }
 
+// A corpse's command in the halves SV_RunCmd made of it, the doors clipped
+// after each at this command's time: native PM_DEAD still collides with
+// brushes, but door_trigger_touch rejects a dead player, so the withheld door
+// copy is ours to collide with.
+static void RunDeadPhysicsStep(float msec, float door_t) {
+    if (msec > 50) {
+        float first = floor(msec * 0.5);
+        RunDeadPhysicsStep(first, door_t);
+        RunDeadPhysicsStep(msec - first, door_t);
+        return;
+    }
+    entity ent = pm.ent;
+    vector moved_from = ent.origin;
+    input_timelength = msec * 0.001;
+    PM_RunQCMove(ent, msec, TRUE);
+    if (DoorPred_Active())
+        DoorPred_Clip(ent, moved_from, door_t);
+}
+
 static void RunDeadMovement(float endframe) {
     entity ent = pm.ent;
     float held_movetype = ent.movetype;
@@ -2125,8 +2144,17 @@ static void RunDeadMovement(float endframe) {
         // past the dying animation slows.
         if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
             Corpse_Slow(ent);
-        PM_RunQCMove(ent, floor(duration * 1000 + 0.5), TRUE);
+        dp_debug_seq = 0;
+        if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
+            dp_debug_seq = pm.seq;
+            dp_debug_last = pm.seq;
+        }
+        float door_t = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
+        RunDeadPhysicsStep(floor(duration * 1000 + 0.5), door_t);
+        input_timelength = duration;
         if (pm.seq != clientcommandframe) {
+            if (DoorPred_Active())
+                DoorPred_DebugShown(pm.seq, ent.origin);
             float fluid;
             PMD_Record(pm.seq, moved_from, ent.origin, ent.velocity,
                        (ent.flags & FL_ONGROUND) ? 1 : 0,

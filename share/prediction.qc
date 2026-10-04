@@ -331,6 +331,7 @@ struct predict_tf_state {
         int enabled;
         vector origin;
         vector velocity;
+        vector gravitydir;
         int flags;          // the FL_* bits PreThink and the move read
         float jump_held;    // the move's debounce, PMF_JUMP_HELD
         float waterjump_time;
@@ -903,6 +904,13 @@ void TFL_RecvPredictState() {
         COMM_PM(Float, velocity[1]);
         COMM_PM(Float, velocity[2]);
 #ifdef SSQC
+        // Native movement falls back to the world's direction when unset.
+        vector move_gravity = self.gravitydir;
+        if (move_gravity == '0 0 0')
+            move_gravity = global_gravitydir;
+        WriteFloat(MSG_MULTICAST, move_gravity.x);
+        WriteFloat(MSG_MULTICAST, move_gravity.y);
+        WriteFloat(MSG_MULTICAST, move_gravity.z);
         float move_flags = self.flags &
             (FL_ONGROUND | FL_JUMPRELEASED | FL_WATERJUMP | FL_INWATER);
         if (self.pmove_flags & PMF_JUMP_HELD)
@@ -912,6 +920,9 @@ void TFL_RecvPredictState() {
         // send that effective state rather than the stale timer field.
         WriteFloat(MSG_MULTICAST, (self.velocity.z < 0 || (self.flags & FL_ONGROUND)) ? 0 : self.teleport_time);
 #else
+        COMM_PM(Float, gravitydir[0]);
+        COMM_PM(Float, gravitydir[1]);
+        COMM_PM(Float, gravitydir[2]);
         COMM_PM(Short, flags);
         pstate_server.pmove.jump_held = (pstate_server.pmove.flags & PMW_JUMP_HELD) != 0;
         pstate_server.pmove.flags &= ~PMW_JUMP_HELD;

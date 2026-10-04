@@ -12,7 +12,7 @@ DEFCVAR_FLOAT(fo_jumpvolume, 1);
 const static float PM_NUDGES = 8;
 
 static struct PMS_Data {
-    vector org, vel;
+    vector org, vel, gravitydir;
     float flags, pmove_flags;
     float seq, server_seq;
     float interp_t;
@@ -429,6 +429,7 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     entity ent = pm.ent;
     pmsd->org = ent.origin;
     pmsd->vel = ent.velocity;
+    pmsd->gravitydir = ent.gravitydir;
     pmsd->flags = ent.flags;
     pmsd->pmove_flags = ent.pmove_flags;
 
@@ -466,6 +467,7 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     entity ent = pm.ent;
     ent.origin = pmsd->org;
     ent.velocity = pmsd->vel;
+    ent.gravitydir = pmsd->gravitydir;
     ent.flags = pmsd->flags;
     ent.pmove_flags = pmsd->pmove_flags;
 
@@ -3058,6 +3060,7 @@ void PM_ServerUpdate() {
 #endif
     pm.ent.origin = pstate_server.pmove.origin;
     pm.ent.velocity = pstate_server.pmove.velocity;
+    pm.ent.gravitydir = pstate_server.pmove.gravitydir;
     pm.ent.flags = pstate_server.pmove.flags;
     pm.ent.pmove_flags = pstate_server.pmove.jump_held ? PMF_JUMP_HELD : 0;
     // The server's state carries none of our predicted pushes; every replay

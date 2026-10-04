@@ -1335,9 +1335,12 @@ static void PM_SupersedePredictedNudge(entity sent) {
         // a tenth; one that carries the blast command names the grenade by it.
         if (!ok_seq && n->src_fpp == FPP_HANDGRENADE &&
             sent.fpp.index == FPP_HANDGRENADE) {
-            if (sent.blast_cmd_due)
-                ok_seq = n->cmd_due && fabs(n->cmd_due - sent.blast_cmd_due) < 0.001;
-            else
+            if (sent.blast_cmd_due) {
+                // fteqcc can drop the comparison in an assigned &&. A
+                // different grenade's due must not retire this prediction.
+                if (n->cmd_due)
+                    ok_seq = fabs(n->cmd_due - sent.blast_cmd_due) < 0.001;
+            } else
                 ok_seq = sent.fpp.expires_at - sent.created_at < 0.5;
         }
 
@@ -1779,7 +1782,10 @@ float MatchNudge(PM_Nudge* n, float seq, float sitime, float eitime, float slack
 // both ends, and the rocket's position at either end follows from its own
 // straight path.
 static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float eitime) {
-    if (!PM_Enabled() || !pengine.player_ent || !pm_final_pass)
+    // Cache construction and weapon sync also cover command intervals. Find
+    // their impacts before caching movement past them. Error comparisons may
+    // replay an older trajectory and must not change the projectile.
+    if (!PM_Enabled() || !pengine.player_ent || pmd_norecord)
         return;
     if (eitime <= sitime)
         return;
@@ -2090,7 +2096,12 @@ static void RunDeadMovement(float endframe) {
 //   pmsd.seq --> endframe + 1
 static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
     entity ent = pm.ent;
-    pm_final_pass = (endframe == clientcommandframe) && !pmd_norecord;
+    // An assigned conjunction can retain only its first operand in fteqcc.
+    // Error replays must not discover impacts or mutate projectile state.
+    pm_final_pass = FALSE;
+    if (endframe == clientcommandframe)
+        if (!pmd_norecord)
+            pm_final_pass = TRUE;
     nudge_sig = 0;
 
     // This runs several times per frame (rendering, error measurement, debug

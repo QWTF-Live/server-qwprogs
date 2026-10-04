@@ -90,6 +90,13 @@ DEFCVAR_FLOAT(fo_phys_debug, 0);
 .float phys_sim_voided_at;
 var float phys_sim_dt;
 
+// Native forward projection rewinds players, but holds doors at the fire
+// command's receipt time throughout the initial projectile catch-up.
+.float phys_door_fire_time;
+void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
+                           float bounded = FALSE);
+void DoorPred_RestoreAfterTrace();
+
 float get_phys_time(entity);
 void PM_AddSimExplosion(float itime, entity ent);
 
@@ -206,8 +213,20 @@ float Phys_Push(entity e, vector offset, float dt, float phys_flags) {
 
     // Note: Networked entities don't currently intersect on CSQC instantiation
     // of this, we fudge this in Phys_Impact from the server side.
+#ifdef CSQC
+    // The projectile can be behind the view, or simulating several steps
+    // ahead of it. Meet doors on its flight clock, retaining the native
+    // receipt-time hold during initial catch-up.
+    float door_time = e.phys_time + dt;
+    if (e.phys_door_fire_time && e.phys_time <= e.phys_door_fire_time)
+        door_time = e.phys_door_fire_time;
+    DoorPred_MoveForTrace(door_time, e.origin, e.origin + offset, TRUE);
+#endif
     traceline(e.origin, e.origin + offset, trace_flags, e.owner);
-
+#ifdef CSQC
+    // Restore before the impact: its blast visibility traces move doors too.
+    DoorPred_RestoreAfterTrace();
+#endif
 
     if ((phys_flags & PHYSF_FAIL_STARTSOLID) && trace_startsolid)
         return FALSE;

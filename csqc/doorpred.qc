@@ -11,10 +11,10 @@
 //    later.  The server's motion replaces ours when it arrives.
 //  - The door is drawn where the view's command meets it (DoorPred_AddToScene),
 //    so what is seen is what is collided with.
-//  - Everything else that traces -- predicted rockets and grenades, the build
-//    preview, the sniper's sight -- meets it there too, as a solid brush, the
-//    way it met the engine copy (World_ClipToNetwork).  Except the clip's own
-//    slide, which has already put the door at its command's time.
+//  - Projectiles meet doors at their own physics time, holding them at the
+//    fire receipt time during initial catch-up. Build previews and sniper
+//    sights meet the solid brushes at the view's time. The clip's own slide
+//    has already put the door at its command's time.
 
 // -1 follows pmove: on whenever the movement replay runs.  0 off.
 DEFCVAR_FLOAT(pm_doors, -1);
@@ -141,21 +141,37 @@ static float DoorPred_Phase(float i, entity d, float t) {
     return STATE_TOP;
 }
 
-// A blast is replayed after its source command, while these brushes normally
-// sit at the last rendered view's time. Temporarily link them at the blast's
-// time for its visibility rays, then restore the rendered positions. This
-// changes neither the door schedule nor this replay's trigger lineage.
+// Brushes normally sit at the last rendered view's time. Temporarily link
+// them at a blast's time for visibility, or at a projectile's flight time
+// (receipt time during catch-up), then restore the rendered positions. These
+// scopes must not nest; they change neither schedules nor replay trigger lineage.
 .vector dp_trace_org;
+.float dp_trace_moved;
 
-void DoorPred_MoveForTrace(float t) {
+void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
+                           float bounded = FALSE) {
     if (!dp_count)
         return;
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
         if (!d)
             continue;
+        vector at = DoorPred_Pos(i, d, t);
+        d.dp_trace_moved = FALSE;
+        if (at == d.origin)
+            continue;
+        if (bounded) {
+            // Either position can obstruct the trace: a rendered door may
+            // need moving out of its way. Include missile hull expansion.
+            float frac;
+            vector lo = d.mins - '32 32 32', hi = d.maxs + '32 32 32';
+            if (!SegBox(from, to, d.origin + lo, d.origin + hi, &frac))
+                if (!SegBox(from, to, at + lo, at + hi, &frac))
+                    continue;
+        }
         d.dp_trace_org = d.origin;
-        setorigin(d, DoorPred_Pos(i, d, t));
+        d.dp_trace_moved = TRUE;
+        setorigin(d, at);
     }
 }
 
@@ -164,8 +180,10 @@ void DoorPred_RestoreAfterTrace() {
         return;
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
-        if (d)
+        if (d && d.dp_trace_moved) {
             setorigin(d, d.dp_trace_org);
+            d.dp_trace_moved = FALSE;
+        }
     }
 }
 

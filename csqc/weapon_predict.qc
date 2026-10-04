@@ -2035,6 +2035,8 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   // from these, on the fire command, the same way the server does.
   proj.s_time = proj.starttime - sdt2;   // the clock after the static projection
   proj.fire_cmd_time = pstate_pred.server_time;   // the fire frame's command clock, equal to the server's
+  if (PM_Enabled() && tf_config.cmd_time && stamp_anchor > 0)
+      proj.phys_door_fire_time = proj.fire_cmd_time - pstate_server.pmove.cmd_clock_skew;
   Phys_Init(proj, proj.starttime - sdt2, static_dt - sdt2, PHYSF_CONSUME_ALL);
 
   {

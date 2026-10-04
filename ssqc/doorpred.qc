@@ -140,6 +140,8 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
 
     n.dn_push_seq = n.dn_push_gen = 0;
     n.dn_push_onground = 0;
+    n.dn_push_mins = VEC_HULL_MIN;
+    n.dn_push_maxs = VEC_HULL_MAX;
     n.dn_push = '0 0 0';
     if (viewer.dn_pending_seq == viewer.cmd_sequence + 1 &&
         viewer.dn_pending_gen == viewer.spawn_gen) {
@@ -147,6 +149,8 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
         n.dn_push_gen = viewer.dn_pending_gen;
         n.dn_push = viewer.dn_pending_push;
         n.dn_push_onground = (viewer.flags & FL_ONGROUND) != 0;
+        n.dn_push_mins = viewer.mins;
+        n.dn_push_maxs = viewer.maxs;
     }
 
     n.dn_fires = viewer.playerclass && Activated(f, viewer);

@@ -24,6 +24,8 @@ enumflags {
 };
 const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
 
+enumflags { DNC_ONGROUND, DNC_HULL };
+
 .float dn_modelindex;
 .float dn_doornum;              // the door's own entity number
 .vector dn_pos1, dn_pos2;       // closed and open
@@ -41,6 +43,7 @@ const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
 .float dn_held;                 // a native block stopped its clock on this leg
 .float dn_push_seq, dn_push_gen, dn_push_onground;
 .vector dn_push;                // accumulated native impulse before dn_push_seq
+.vector dn_push_mins, dn_push_maxs;  // current native hull at the notification
 
 .float dn_fires;                // this client's touch opens it
 
@@ -163,12 +166,26 @@ void EntUpdate_Door(float isnew) {
 #ifdef CSQC
         self.dn_push_seq = self.dn_push_gen = 0;
         self.dn_push_onground = 0;
+        self.dn_push_mins = VEC_HULL_MIN;
+        self.dn_push_maxs = VEC_HULL_MAX;
         self.dn_push = '0 0 0';
 #endif
         if (sf & DN_PUSH) {
             DCOMM(Float, dn_push_seq);
             DCOMM(Float, dn_push_gen);
-            DCOMM(Byte, dn_push_onground);
+#ifdef SSQC
+            float contact_flags = self.dn_push_onground;
+            if (self.dn_push_mins != VEC_HULL_MIN || self.dn_push_maxs != VEC_HULL_MAX)
+                contact_flags |= DNC_HULL;
+            WriteByte(MSG_ENTITY, contact_flags);
+#else
+            float contact_flags = ReadByte();
+            self.dn_push_onground = (contact_flags & DNC_ONGROUND) != 0;
+#endif
+            if (contact_flags & DNC_HULL) {
+                DCOMMV(dn_push_mins);
+                DCOMMV(dn_push_maxs);
+            }
             // This is velocity, not a position: coordinate quantisation
             // changes the impulse on every replay.
             DCOMM(Float, dn_push_x);

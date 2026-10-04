@@ -12,7 +12,7 @@ DEFCVAR_FLOAT(fo_jumpvolume, 1);
 const static float PM_NUDGES = 8;
 
 static struct PMS_Data {
-    vector org, vel, gravitydir;
+    vector org, vel, gravitydir, mins, maxs;
     float flags, pmove_flags;
     float seq, server_seq;
     float interp_t;
@@ -97,8 +97,8 @@ float CSQC_JumpSounds_Active() {
 // Sets *type to whatever is at the feet of `point`.
 static float PM_GetWaterLevel(vector point, float* type) {
     float waterlevel = 0;
-    float offsets[] = { PLAYER_MINS.z + 1, (PLAYER_MINS.z + PLAYER_MAXS.z) / 2,
-                        DEFAULT_VIEWHEIGHT };
+    float offsets[] = { pm.ent.mins.z + 1, (pm.ent.mins.z + pm.ent.maxs.z) / 2,
+                        pm.ent.mins.z + 24 + DEFAULT_VIEWHEIGHT };
     for (int i = 0; i < 3; i++) {
         float cont = pointcontents(point + offsets[i] * '0 0 1');
         if (i == 0)
@@ -423,6 +423,11 @@ void PM_Init() {
     setsize(pm.ent, '-16 -16 -24', '16 16 32');
 }
 
+static void PM_SetHull(entity ent, vector low, vector high) {
+    if (ent.mins != low || ent.maxs != high)
+        setsize(ent, low, high);
+}
+
 // Should be invoked immediately after RunMovement() to ensure correctness of
 // `seq` versus state.  On server packets we manually set `seq` to sf + 1.
 static void PM_SavePMS(PMS_Data *pmsd) {
@@ -430,6 +435,8 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     pmsd->org = ent.origin;
     pmsd->vel = ent.velocity;
     pmsd->gravitydir = ent.gravitydir;
+    pmsd->mins = ent.mins;
+    pmsd->maxs = ent.maxs;
     pmsd->flags = ent.flags;
     pmsd->pmove_flags = ent.pmove_flags;
 
@@ -468,6 +475,7 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     ent.origin = pmsd->org;
     ent.velocity = pmsd->vel;
     ent.gravitydir = pmsd->gravitydir;
+    PM_SetHull(ent, pmsd->mins, pmsd->maxs);
     ent.flags = pmsd->flags;
     ent.pmove_flags = pmsd->pmove_flags;
 
@@ -561,6 +569,7 @@ static float cache_invalidated;
 
 static float pm_door_push_t, pm_door_push_seq, pm_door_push_gen;
 static float pm_door_push_onground;
+static vector pm_door_push_mins, pm_door_push_maxs;
 static vector pm_door_push;
 
 void PM_ClearDoorPush() {
@@ -568,6 +577,8 @@ void PM_ClearDoorPush() {
         cache_invalidated = TRUE;
     pm_door_push_t = pm_door_push_seq = pm_door_push_gen = 0;
     pm_door_push_onground = 0;
+    pm_door_push_mins = VEC_HULL_MIN;
+    pm_door_push_maxs = VEC_HULL_MAX;
     pm_door_push = '0 0 0';
 }
 
@@ -579,7 +590,8 @@ void PM_DoorPushSnapshot(entity d) {
     pm_door_push_t = d.dn_tref;
     if (pm_door_push_seq == d.dn_push_seq &&
         pm_door_push_gen == d.dn_push_gen && pm_door_push == d.dn_push &&
-        pm_door_push_onground == d.dn_push_onground)
+        pm_door_push_onground == d.dn_push_onground &&
+        pm_door_push_mins == d.dn_push_mins && pm_door_push_maxs == d.dn_push_maxs)
         return;
     if (pm_door_push_seq || d.dn_push_seq)
         cache_invalidated = TRUE;
@@ -587,12 +599,15 @@ void PM_DoorPushSnapshot(entity d) {
     pm_door_push_gen = d.dn_push_gen;
     pm_door_push = d.dn_push;
     pm_door_push_onground = d.dn_push_onground;
+    pm_door_push_mins = d.dn_push_mins;
+    pm_door_push_maxs = d.dn_push_maxs;
 }
 
 static void PM_ApplyDoorPush(entity ent, float seq) {
     if (seq == pm_door_push_seq &&
         pm_door_push_gen == getstatf(STAT_SPAWN_GEN) && DoorPred_Active()) {
         ent.velocity += pm_door_push;
+        PM_SetHull(ent, pm_door_push_mins, pm_door_push_maxs);
         // Pusher rollback can clear the floor flag after the preceding move.
         // The next PreThink must see that state before deciding to jump.
         ent.flags &= ~FL_ONGROUND;
@@ -3061,6 +3076,7 @@ void PM_ServerUpdate() {
     pm.ent.origin = pstate_server.pmove.origin;
     pm.ent.velocity = pstate_server.pmove.velocity;
     pm.ent.gravitydir = pstate_server.pmove.gravitydir;
+    PM_SetHull(pm.ent, pstate_server.pmove.mins, pstate_server.pmove.maxs);
     pm.ent.flags = pstate_server.pmove.flags;
     pm.ent.pmove_flags = pstate_server.pmove.jump_held ? PMF_JUMP_HELD : 0;
     // The server's state carries none of our predicted pushes; every replay

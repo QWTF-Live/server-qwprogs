@@ -12,7 +12,8 @@
 // blast from being scheduled twice.
 .float fire_seq;
 
-// This bit is outside the native floor/jump/fluid mask on the wire.
+// These bits are outside the native floor/jump/fluid mask on the wire.
+const float PMW_CUSTOM_HULL = 1;
 const float PMW_JUMP_HELD = 8;   // the move's own jump debounce (pmove_flags), not the QC's
 string wp_version = "v1.1";
 
@@ -332,6 +333,7 @@ struct predict_tf_state {
         vector origin;
         vector velocity;
         vector gravitydir;
+        vector mins, maxs;  // native collision bounds
         int flags;          // the FL_* bits PreThink and the move read
         float jump_held;    // the move's debounce, PMF_JUMP_HELD
         float waterjump_time;
@@ -911,8 +913,13 @@ void TFL_RecvPredictState() {
         WriteFloat(MSG_MULTICAST, move_gravity.x);
         WriteFloat(MSG_MULTICAST, move_gravity.y);
         WriteFloat(MSG_MULTICAST, move_gravity.z);
+        float custom_hull = FALSE;
+        if (self.mins != VEC_HULL_MIN || self.maxs != VEC_HULL_MAX)
+            custom_hull = TRUE;
         float move_flags = self.flags &
             (FL_ONGROUND | FL_JUMPRELEASED | FL_WATERJUMP | FL_INWATER);
+        if (custom_hull)
+            move_flags |= PMW_CUSTOM_HULL;
         if (self.pmove_flags & PMF_JUMP_HELD)
             move_flags |= PMW_JUMP_HELD;
         WriteShort(MSG_MULTICAST, move_flags);
@@ -924,10 +931,23 @@ void TFL_RecvPredictState() {
         COMM_PM(Float, gravitydir[1]);
         COMM_PM(Float, gravitydir[2]);
         COMM_PM(Short, flags);
+        float custom_hull = (pstate_server.pmove.flags & PMW_CUSTOM_HULL) != 0;
         pstate_server.pmove.jump_held = (pstate_server.pmove.flags & PMW_JUMP_HELD) != 0;
-        pstate_server.pmove.flags &= ~PMW_JUMP_HELD;
+        pstate_server.pmove.flags &= ~(PMW_CUSTOM_HULL | PMW_JUMP_HELD);
+        pstate_server.pmove.mins = VEC_HULL_MIN;
+        pstate_server.pmove.maxs = VEC_HULL_MAX;
         COMM_PM(Float, waterjump_time);
 #endif
+        // Feigning, gibbing and native pusher compression change this hull.
+        // Preserve its exact bounds; normal updates reassert the full hull.
+        if (custom_hull) {
+            COMM_PM(Float, mins[0]);
+            COMM_PM(Float, mins[1]);
+            COMM_PM(Float, mins[2]);
+            COMM_PM(Float, maxs[0]);
+            COMM_PM(Float, maxs[1]);
+            COMM_PM(Float, maxs[2]);
+        }
         // PreThink uses the previous physics result. Reclassifying its rounded
         // wire origin can change swim eligibility at a fluid boundary.
         COMM_PM(Byte, waterlevel);

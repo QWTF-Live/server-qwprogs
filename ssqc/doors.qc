@@ -4,6 +4,7 @@ void () door_go_up;
 void (entity pe_player, float dontstopdead) Spy_CheckForFuncTouch;
 
 void () door_blocked = {
+    DoorNet_Blocked();
     if (other.classname == "detpack") {
 
         sprint(other.owner, PRINT_HIGH, "Your detpack was squashed\n");
@@ -24,7 +25,6 @@ void () door_blocked = {
         else
             door_go_down();
     }
-    DoorNet_Changed();  // held where it is: no leg change says so
 };
 
 void () door_hit_top = {

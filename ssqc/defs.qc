@@ -59,6 +59,7 @@ void () StartFrame;
 void SendPushVolumes(entity pl);   // triggers.qc
 void DoorNet_Changed();            // doorpred.qc
 void DoorNet_LegStart();
+void DoorNet_Blocked();
 void DoorNet_Frame();
 void (entity p) Sentry_CheckAimStat;   // sentry.qc
 void PMQC_ServerVars();                 // playermove.qc

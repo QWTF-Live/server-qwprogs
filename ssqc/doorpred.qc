@@ -14,6 +14,7 @@
 .entity dn_net;         // a door: its companion
 .entity dn_door;        // a companion: its door
 .vector dn_legfrom;     // a door: where the leg it is on started
+.float dn_stalled, dn_block_ltime; // a block holds its local clock until it moves
 
 // Could a player stand on the door's top face with the door at `at`?
 static float DoorNet_Standable(entity d, vector at) {
@@ -66,6 +67,9 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
     n.dn_tref = time;
     n.dn_state = d.state;
     n.dn_org = d.origin;
+    n.dn_held = FALSE;
+    if (d.dn_stalled && d.ltime <= d.dn_block_ltime)
+        n.dn_held = TRUE;
     float speed = vlen(d.velocity);
     if (speed > 0 && d.think == SUB_CalcMoveDone && d.nextthink > d.ltime) {
         n.dn_from = d.dn_legfrom;
@@ -99,8 +103,16 @@ void DoorNet_Changed() {
 
 // doors.qc, as a leg starts: what DoorNet_Capture measures the leg from.
 void DoorNet_LegStart() {
+    self.dn_stalled = FALSE;  // a blocked door that reversed has a new live leg
     self.dn_legfrom = self.origin;
     DoorNet_Changed();
+}
+
+void DoorNet_Blocked() {
+    if (!self.dn_stalled || self.ltime > self.dn_block_ltime)
+        DoorNet_Changed();
+    self.dn_stalled = TRUE;
+    self.dn_block_ltime = self.ltime;
 }
 
 void DoorNet_Frame() {
@@ -134,6 +146,16 @@ void DoorNet_Frame() {
             n++;
         }
         dprint(sprintf("doorpred: %d of %d doors predicted\n", n, all));
+    }
+
+    // Keep a held door current through its first successful move. A block
+    // changes no leg, so release otherwise waits for the periodic refresh.
+    for (entity c = find(world, classname, "door_net"); c; c = find(c, classname, "door_net")) {
+        entity d = c.dn_door;
+        if (d.dn_stalled && d.ltime > d.dn_block_ltime) {
+            c.SendFlags |= DN_MOTION;
+            d.dn_stalled = FALSE;
+        }
     }
 
     // Whether a touch fires a field depends on the viewer's team, class and

@@ -38,8 +38,9 @@ enumflags {
     FOWP_PREDICT_FLAGS,
     FOWP_CONCFINISH,
     FOWP_CLOCKFIX,
+    FOWP_PMSTATE,   // the slow half of the movement snapshot; see the send
 
-    // Below this not force-refreshed.  Both are fine without it:
+    // Below this outside the forced rotation:
     //   PMOVE is remasked every frame while PF_PMOVE is set, so it self-heals.
     //   FILTER_ENTS carries its own redundancy (kFilterSends) and is an event
     //   rather than a level -- re-sending an empty list would achieve nothing.
@@ -61,7 +62,7 @@ const float FOWP_FIRST_PERIODIC = FOWP_IMPULSE;
 // crossed every correction on command lengths alone, while its weapon replay
 // (WP_UpdatePredict) folds the same amount the server does.  Eight bytes,
 // only when it changes plus once a cycle.
-const float FOWP_LAST_PERIODIC = FOWP_CLOCKFIX;
+const float FOWP_LAST_PERIODIC = FOWP_PMSTATE;
 
 enumflags {
     FOPP_INIT,
@@ -607,6 +608,25 @@ float self_pyro_swapped() { return cs_setting_cfpi; }
 
 .float pred_forcebit;
 .float predict_flags;
+.float pred_pmstate_id, pred_pmstate_ack, pred_pmstate_from_seq;
+
+void CSEv_PredictMoveState_ff(float revision, float seq) {
+    if (revision == self.pred_pmstate_id && seq >= self.pred_pmstate_from_seq &&
+        seq <= self.cmd_sequence)
+        self.pred_pmstate_ack = revision;
+}
+
+// The two FOWP_PMSTATE values that are derived rather than read, in the form
+// they take on the wire, so the dirty test and the write see the same number.
+// Native movement falls back to the world's direction when unset.
+static vector PMState_Gravity(entity e) {
+    return e.gravitydir == '0 0 0' ? global_gravitydir : e.gravitydir;
+}
+// PM clears the timer before a falling/grounded player's next move: send
+// that effective state rather than the stale timer field.
+static float PMState_Waterjump(entity e) {
+    return (e.velocity.z < 0 || (e.flags & FL_ONGROUND)) ? 0 : e.teleport_time;
+}
 
 static float Prediction_ChangedMask(entity player, entity src) {
     float mask = 0;
@@ -625,8 +645,33 @@ static float Prediction_ChangedMask(entity player, entity src) {
 
     player.predict_state.server_time = time;
 
-    if (player.predict_flags & (PF_PMOVE | PF_POS))
+    if (player.predict_flags & (PF_PMOVE | PF_POS)) {
         mask |= FOWP_PMOVE;
+        // The slow half, against the pmove shadow of what was last sent.  The
+        // block writes the viewer's own fields (self is the viewer there), so
+        // the comparison is against the viewer too.
+        vector g = PMState_Gravity(player);
+        float wj = PMState_Waterjump(player);
+        if (player.predict_state.pmove.gravitydir != g ||
+            player.predict_state.pmove.waterjump_time != wj ||
+            player.predict_state.pmove.waterlevel != player.waterlevel ||
+            player.predict_state.pmove.watertype != player.watertype ||
+            player.predict_state.pmove.deadflag != player.deadflag ||
+            player.predict_state.pmove.pausetime != player.pausetime) {
+            mask |= FOWP_PMSTATE;
+            // Keep the revision exactly representable by its wire float.
+            player.pred_pmstate_id += 1;
+            if (player.pred_pmstate_id >= 16777216)
+                player.pred_pmstate_id = 1;
+            player.pred_pmstate_from_seq = player.cmd_sequence;
+            player.predict_state.pmove.gravitydir = g;
+            player.predict_state.pmove.waterjump_time = wj;
+            player.predict_state.pmove.waterlevel = player.waterlevel;
+            player.predict_state.pmove.watertype = player.watertype;
+            player.predict_state.pmove.deadflag = player.deadflag;
+            player.predict_state.pmove.pausetime = player.pausetime;
+        }
+    }
 
     if (player == src && player.predict_state.num_filter_ents > 0)
         mask |= FOWP_FILTER_ENTS;
@@ -665,6 +710,14 @@ static float Prediction_ChangedMask(entity player, entity src) {
     if (player.pred_forcebit < FOWP_FIRST_PERIODIC || player.pred_forcebit > FOWP_LAST_PERIODIC)
         player.pred_forcebit = FOWP_FIRST_PERIODIC;
     mask |= player.pred_forcebit;
+    // An engine ACK does not prove the private QuakeC block was received.
+    // Keep it with each movement seed until the client confirms its contents.
+    if (player.pred_pmstate_id != player.pred_pmstate_ack)
+        mask |= FOWP_PMSTATE;
+    // Movement prediction only; the forced bit is not a reason to send it to
+    // a client that does not run the replay.
+    if (!(player.predict_flags & (PF_PMOVE | PF_POS)))
+        mask &= ~FOWP_PMSTATE;
 
     return mask;
 }
@@ -917,13 +970,6 @@ void TFL_RecvPredictState() {
         COMM_PM(Float, velocity[1]);
         COMM_PM(Float, velocity[2]);
 #ifdef SSQC
-        // Native movement falls back to the world's direction when unset.
-        vector move_gravity = self.gravitydir;
-        if (move_gravity == '0 0 0')
-            move_gravity = global_gravitydir;
-        WriteFloat(MSG_MULTICAST, move_gravity.x);
-        WriteFloat(MSG_MULTICAST, move_gravity.y);
-        WriteFloat(MSG_MULTICAST, move_gravity.z);
         float custom_hull = FALSE;
         if (self.mins != VEC_HULL_MIN || self.maxs != VEC_HULL_MAX)
             custom_hull = TRUE;
@@ -941,13 +987,7 @@ void TFL_RecvPredictState() {
             move_flags |= PMW_JUMP_HELD;
         WriteShort(MSG_MULTICAST, move_flags);
         COMM(Byte, movetype);
-        // PM clears the timer before a falling/grounded player's next move:
-        // send that effective state rather than the stale timer field.
-        WriteFloat(MSG_MULTICAST, (self.velocity.z < 0 || (self.flags & FL_ONGROUND)) ? 0 : self.teleport_time);
 #else
-        COMM_PM(Float, gravitydir[0]);
-        COMM_PM(Float, gravitydir[1]);
-        COMM_PM(Float, gravitydir[2]);
         COMM_PM(Short, flags);
         float custom_hull = (pstate_server.pmove.flags & PMW_CUSTOM_HULL) != 0;
         COMM(Byte, movetype);
@@ -960,7 +1000,6 @@ void TFL_RecvPredictState() {
         pstate_server.pmove.flags &= ~(PMW_CUSTOM_HULL | PMW_FEIGNED | PMW_CANT_MOVE | PMW_JUMP_HELD);
         pstate_server.pmove.mins = VEC_HULL_MIN;
         pstate_server.pmove.maxs = VEC_HULL_MAX;
-        COMM_PM(Float, waterjump_time);
 #endif
         // Feigning, gibbing and native pusher compression change this hull.
         // Preserve its exact bounds; normal updates reassert the full hull.
@@ -972,12 +1011,6 @@ void TFL_RecvPredictState() {
             COMM_PM(Float, maxs[1]);
             COMM_PM(Float, maxs[2]);
         }
-        // PreThink uses the previous physics result. Reclassifying its rounded
-        // wire origin can change swim eligibility at a fluid boundary.
-        COMM_PM(Byte, waterlevel);
-        COMM_PM(Char, watertype);
-        COMM_PM(Byte, deadflag);
-        COMM_PM(Float, pausetime);
         // cmd_stamp_clock and the correction are sent above; this one really
         // is movement prediction and stays here.
         COMM_PM(Float, cmd_clock_skew);
@@ -1007,6 +1040,40 @@ void TFL_RecvPredictState() {
             pstate_server.pmove.ride_vel = '0 0 0';
             pstate_server.pmove.ride_wait = 0;
         }
+#endif
+    }
+
+    // The slow half of the movement snapshot: what the next command's
+    // PreThink reads that the move itself does not change -- gravity, the
+    // waterjump and pause expiries, the fluid the player stood in, the death
+    // phase. Sent on change until acknowledged, and once per periodic cycle;
+    // between sends the client keeps the last. Saves 23 of the 88 bytes a
+    // steady snapshot carried. Flags and movetype stay with every
+    // snapshot: they turn over on every jump, and a stale one costs the
+    // replay's first command, which the cycle is too slow to cover.
+    if (mask & FOWP_PMSTATE) {
+#ifdef SSQC
+        vector g = PMState_Gravity(self);
+        WriteFloat(MSG_MULTICAST, self.pred_pmstate_id);
+        WriteFloat(MSG_MULTICAST, g.x);
+        WriteFloat(MSG_MULTICAST, g.y);
+        WriteFloat(MSG_MULTICAST, g.z);
+        WriteFloat(MSG_MULTICAST, PMState_Waterjump(self));
+#else
+        float move_revision = ReadFloat();
+        COMM_PM(Float, gravitydir[0]);
+        COMM_PM(Float, gravitydir[1]);
+        COMM_PM(Float, gravitydir[2]);
+        COMM_PM(Float, waterjump_time);
+#endif
+        // PreThink uses the previous physics result. Reclassifying its rounded
+        // wire origin can change swim eligibility at a fluid boundary.
+        COMM_PM(Byte, waterlevel);
+        COMM_PM(Char, watertype);
+        COMM_PM(Byte, deadflag);
+        COMM_PM(Float, pausetime);
+#ifdef CSQC
+        sendevent("PredictMoveState", "ff", move_revision, (float)pstate_server.seq);
 #endif
     }
 

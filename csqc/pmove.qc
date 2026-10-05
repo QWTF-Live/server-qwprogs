@@ -2110,8 +2110,11 @@ static void RunPlayerPhysics(float command_step = 0) {
     // it runs once per command, whatever halves the move is cut into.
     float world_time = pm.interp_t + (command_step ? command_step : input_timelength) -
                        pstate_server.pmove.cmd_clock_skew;
+    // STAT_PAUSED also carries native ceasefire, which clears velocity in
+    // PreThink while commands and their late concussion launches still run.
     float paused = !game_state.is_spectator &&
-        (world_time < pstate_server.pmove.pausetime || game_state.is_ceasefire);
+        (world_time < pstate_server.pmove.pausetime ||
+         game_state.is_ceasefire || getstatf(STAT_PAUSED));
     RunPlayerPreThink(paused, world_time);
     // The builtin's own rounding of the command length to whole milliseconds.
     PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), FALSE);
@@ -2163,7 +2166,8 @@ static void RunFrozenMovement(float endframe) {
             pstate_server.pmove.deadflag < DEAD_DEAD) {
             Feign_WaterMove(ent, &pm.waterlevel, &pm.watertype);
             float world_time = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
-            if (world_time < pstate_server.pmove.pausetime || game_state.is_ceasefire)
+            if (world_time < pstate_server.pmove.pausetime ||
+                game_state.is_ceasefire || getstatf(STAT_PAUSED))
                 ent.velocity = '0 0 0';
         }
         pm.waterlevel = PM_GetWaterLevel(ent.origin, &pm.watertype);

@@ -565,7 +565,7 @@ void PM_ParseRide() {
 // snapshot's position for it, which is what every replay collides with.
 static float PM_RideFrameKnown() {
     return pm.ride_ent && pm_ride_msg.ent == pm.ride_ent &&
-           pm_ride_msg.seq == servercommandframe;
+           pm_ride_msg.seq == pstate_server.seq;
 }
 
 // The real pusher at command-clock time t, from the acknowledged command on:
@@ -2530,7 +2530,7 @@ static void PM_UpdateError() {
 
     ent.owner = edict_num(player_localentnum);
     if (CVARF(fopm_noerror) || !game_state.is_alive || life_changed ||
-        (clientcommandframe == servercommandframe + 1)) {
+        (clientcommandframe == pstate_server.seq + 1)) {
         pm.error = '0 0 0';
         pm.errortime = 0;
         pm.errorspan = 0;
@@ -2717,7 +2717,7 @@ static void PM_LerpReset() {
 
 static void PM_LerpSample() {
     float seq = clientcommandframe - 1;
-    if (seq == lm.last_seq || seq <= servercommandframe)
+    if (seq == lm.last_seq || seq <= pstate_server.seq)
         return;
 
     PM_RunMovement(SimPMSD(), seq);
@@ -2939,7 +2939,7 @@ static void PM_UpdateLocalMovement() {
     if (CVARF(fopm_lerpmove))
         PM_LerpSample();
 
-    if (game_state.is_ceasefire || clientcommandframe > servercommandframe + 63) {
+    if (game_state.is_ceasefire || clientcommandframe > pstate_server.seq + 63) {
         PM_ActivatePMS(&pm_s);
     } else {
         PM_RunMovement(SimPMSD(), clientcommandframe);
@@ -3120,7 +3120,7 @@ void PM_ServerUpdate() {
     }
 
     pm_so = pm_s;
-    pm.server_seq = servercommandframe;
+    pm.server_seq = pstate_server.seq;
     pm.seq = pm.server_seq + 1;  // server state includes move
     pm.interp_t = pstate_server.server_time;
     pm.conc_state = pstate_server.conc_state;
@@ -3144,13 +3144,13 @@ void PM_ServerUpdate() {
     // update makes authoritative (i.e. what was shown for it), against what
     // the server says it was.
     {
-        RJ_Shown* sh = &rj_shown[servercommandframe % RJ_NSHOWN];
-        if (sh->seq == servercommandframe && was_enabled && game_state.is_alive) {
+        RJ_Shown* sh = &rj_shown[pm.server_seq % RJ_NSHOWN];
+        if (sh->seq == pm.server_seq && was_enabled && game_state.is_alive) {
             vector dp = sh->org - pstate_server.pmove.origin;
             vector dv = sh->vel - pstate_server.pmove.velocity;
             if (servercommandframe < rj_trace_until_seq || vlen(dp) > 0.5 || vlen(dv) > 5)
                 rj_trace("C: pm scf=%.0f svt=%.3f dpos=%.2f %v dvel=%.1f %v\n",
-                         servercommandframe, pstate_server.server_time, vlen(dp), dp, vlen(dv), dv);
+                         pm.server_seq, pstate_server.server_time, vlen(dp), dp, vlen(dv), dv);
         }
     }
 #endif
@@ -3167,7 +3167,7 @@ void PM_ServerUpdate() {
     // Likewise our door starts: the server's motion now carries every touch it
     // has run, and the commands after it fire again in every replay.
     DoorPred_ResetPredicted();
-    DoorPred_DebugAck(servercommandframe, pstate_server.pmove.origin, pstate_server.server_time);
+    DoorPred_DebugAck(pstate_server.seq, pstate_server.pmove.origin, pstate_server.server_time);
     PM_RideFromServer();
     PM_SavePMS(&pm_s);
 
@@ -3176,7 +3176,7 @@ void PM_ServerUpdate() {
         // computation at clientcommandframe (which does require constant
         // re-evaluation).  In the case there's no separation (e.g. lan pings)
         // then the server frame is directly used as the cache frame.
-        if (clientcommandframe > servercommandframe + 1)
+        if (clientcommandframe > pstate_server.seq + 1)
             PM_RunMovement(&pm_s, clientcommandframe - 1);
         PM_SavePMS(&pm_c);
         cache_invalidated = FALSE;
@@ -3184,7 +3184,7 @@ void PM_ServerUpdate() {
 
     if (enabled && was_enabled)
         PM_UpdateError();
-    PMD_UpdateImpulse(servercommandframe);
+    PMD_UpdateImpulse(pstate_server.seq);
 
     pm_prev_update_seq = pstate_server.seq;
     pm_prev_update_time = pstate_server.server_time;
@@ -3499,7 +3499,7 @@ static void PMD_UpdateImpulse(int seq) {
 
     PMD_AddPoint(ERROR_VIEW, vlen(pm.error) / 128 * 1200);
 
-    PM_History* hist = PMH_Get(servercommandframe);
+    PM_History* hist = PMH_Get(seq);
     if (!hist)
         return;
 
@@ -3556,7 +3556,7 @@ void PMD_DrawGraphs(float width) {
     drawfill(c2, '5 5 5', '1 0 0', 1);
 
     float offset = (CVARF(fopmd_graph) & PMDG_NO_ALIGN_INTERP) ? 0 :
-        clientcommandframe - servercommandframe - 1;
+        clientcommandframe - pstate_server.seq - 1;
 
     offset = max(0, offset);
     PMD_Graph(PMOVE, 0, c1, c2, '0 0 1');

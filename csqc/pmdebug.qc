@@ -107,7 +107,7 @@ void PMD_BeginView() {
 
 void PMD_ViewBase(float seq, vector org, vector vel, float onground,
                   float waterlevel, float riding) {
-    if (!pmd_viewpass || pmd_norecord || seq <= servercommandframe)
+    if (!pmd_viewpass || pmd_norecord || seq <= pstate_server.seq)
         return;   // no prediction before the acknowledged state
     pmd_view.used = TRUE;
     pmd_view.seq = seq;

@@ -582,8 +582,6 @@ void PM_ServerUpdate();
 
 
 void WP_ProcessServerUpdate() {
-    pstate_server.seq = servercommandframe;
-
     // Force WF to zero, in case we missed a packet.
     if (pstate_server.attack_finished < pstate_server.server_time)
         pstate_server.weaponframe = 0;
@@ -2770,10 +2768,10 @@ void PM_TestJump();
 
 static void WP_UpdatePredict() {
     PredictConc(); // Looks like this is missing time/prediction interp
-    getinputstate(servercommandframe); // Setup first read for old_buttons.
+    getinputstate(pstate_server.seq); // Input belonging to the received state.
 
     float old_input_buttons;
-    int pframe = servercommandframe + 1;
+    int pframe = pstate_server.seq + 1;
     int eframe = clientcommandframe - 1;
     int effect_frame = clientcommandframe - 1;
 
@@ -2827,12 +2825,14 @@ static void WP_UpdatePredict() {
 DEFCVAR_FLOAT(tfl_beta_noskip_predict, 0);
 float WP_ClientThink() {
     static float lscf, lccf;
-    if (lscf != servercommandframe || lccf != clientcommandframe ||
+    if (lscf != servercommandframe || lccf != clientcommandframe || wp_serverstate_pending ||
             CVARF(tfl_beta_noskip_predict)) {
         pstate_pred = pstate_server;
 
-        if (lscf != servercommandframe)
+        if (lscf != servercommandframe || wp_serverstate_pending) {
+            wp_serverstate_pending = FALSE;
             WP_ProcessServerUpdate();
+        }
 
         if (WP_Enabled())
             WP_UpdatePredict();

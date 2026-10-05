@@ -371,8 +371,9 @@ struct predict_tf_state {
     } pmove;
 
 #ifdef CSQC
-    // Used for prediction, not actually communicated.  Reset each frame.
+    // Command that produced the received state, then advanced by replay.
     int seq;
+    // Used for prediction, not actually communicated. Reset each frame.
     float ammo_used[AMMO_NUM_TYPES];
     float buttons_down, buttons_up, buttons_held;
 #endif
@@ -868,6 +869,7 @@ void TFL_SendPredictState(entity to_player, float mask) {
 #define cmd_stamp_clock cmd_servertime   // the echoed stamp clock lands in pmove.cmd_servertime
 
 void WP_ServerUpdate(float mask);
+int wp_serverstate_pending;
 
 // Careful: This arrives as the server frame increments; but it still reads as
 // the previous frame during message receive.  We push processing to
@@ -875,6 +877,7 @@ void WP_ServerUpdate(float mask);
 void TFL_RecvPredictState() {
     float mask = readfloat();
     pstate_server.pmove.enabled = mask & FOWP_PMOVE;
+    wp_serverstate_pending = TRUE;
 #endif
     if (mask & FOWP_PREDICT_FLAGS) {
         COMM(Byte, predict_flags);
@@ -888,6 +891,13 @@ void TFL_RecvPredictState() {
     // off saw a zero anchor and fell back to a time-based start the server was
     // no longer using.
     COMM(Float, server_time);
+#ifdef SSQC
+    WriteFloat(MSG_MULTICAST, to_player.cmd_sequence);
+#else
+    // An engine snapshot can acknowledge a command whose QuakeC update was
+    // lost. Keep the clock and movement seed attached to their own command.
+    pstate_server.seq = ReadFloat();
+#endif
     COMM_PM(Float, cmd_stamp_clock);
 
     // Outside the PMOVE block: the weapon replay folds it whether or not

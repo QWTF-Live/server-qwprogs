@@ -7,9 +7,9 @@
 //
 // Which doors: ones a touch opens.  A door with a trigger field of its own, not
 // toggled, keyed, shot or targeted, so the field and the state are the whole
-// story.  And one nobody stands on: the client's own player physics no longer
-// has the door in it, and the door is only collided with from the side
-// (DoorPred_Clip), so a door that is also a floor stays an engine entity.
+// story.  And one nobody stands on: the client's move traces the door copy
+// it draws, but a door that is also a floor would carry a rider, which is
+// the engine's to do, so it stays an engine entity.
 
 .entity dn_net;         // a door: its companion
 .entity dn_door;        // a companion: its door

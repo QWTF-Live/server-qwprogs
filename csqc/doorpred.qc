@@ -4,7 +4,9 @@
 // engine copy is not sent, so neither player physics nor the renderer has it.
 //
 //  - Each replayed command meets the door where the door is at that command's
-//    time (DoorPred_Clip), which is what the server's command does.
+//    time: the doors are moved there and made solid for the move
+//    (DoorPred_BeginMove), so the shared QuakeC move traces them as the
+//    server's traces its own.
 //  - A movement step ending in the door's field starts it opening at that
 //    command's time (DoorPred_Touch), as the server will when the command
 //    arrives -- so the door starts where it does at no ping, not a round trip
@@ -13,12 +15,11 @@
 //    so what is seen is what is collided with.
 //  - Projectiles meet doors at their own physics time, holding them at the
 //    fire receipt time during initial catch-up. Build previews and sniper
-//    sights meet the solid brushes at the view's time. The clip's own slide
-//    has already put the door at its command's time.
+//    sights meet the solid brushes at the view's time.
 
 // -1 follows pmove: on whenever the movement replay runs.  0 off.
 DEFCVAR_FLOAT(pm_doors, -1);
-// 1: the clip and touch events, and per acknowledged command near a door the
+// 1: the predicted starts, and per acknowledged command near a door the
 // prediction's error.  2 adds every moving door's drawn position each frame.
 DEFCVAR_FLOAT(pm_doorsdebug, 0);
 
@@ -40,11 +41,11 @@ float dp_pred_ready[DP_MAX];    // server time the field fires again after our t
 
 float dp_view_cmd;              // command clock the view is drawn at (pmove.qc)
 
-static const float DP_EPS = 0.03125;    // DIST_EPSILON: how far short of a plane a player trace stops
-
 // The dimension the doors are solid in.  Every entity hits all of them by
-// default (255); the clip's slide takes this one out of what it hits.  1 is
-// what the engine's networked entities count as, so not that.
+// default (255), the replay body and the blast and sight traces included;
+// DoorPred_BeginMove makes the ones a player cannot collide with non-solid
+// for the move instead.  1 is what the engine's networked entities count as,
+// so not that.
 const float DP_DIM = 2;      // shared with the move in pmove.qc
 
 void PM_DoorPushSnapshot(entity d);
@@ -194,67 +195,13 @@ void DoorPred_RestoreAfterTrace() {
     }
 }
 
-// The segment a -> b against the box [lo, hi] (the door grown by the player's
-// box and by DP_EPS): the fraction it enters at and that face's outward normal.
-// Resting on the face -- where the last command's clip left us -- enters at 0.
-// FALSE if it misses, or starts inside: the door moved into us, and the server
-// pushes us or is blocked by us, which is left to it.
-static float DP_Sweep(vector a, vector b, vector lo, vector hi, __out float frac, __out vector norm) {
-    vector d = b - a;
-    float tmin = -1000000, tmax = 1000000, best = -1, sgn = 0;
-
-    for (float axis = 0; axis < 3; axis++) {
-        float da = axis == 0 ? d_x : (axis == 1 ? d_y : d_z);
-        float aa = axis == 0 ? a_x : (axis == 1 ? a_y : a_z);
-        float la = axis == 0 ? lo_x : (axis == 1 ? lo_y : lo_z);
-        float ha = axis == 0 ? hi_x : (axis == 1 ? hi_y : hi_z);
-
-        if (fabs(da) < 0.000001) {
-            if (aa < la || aa > ha)
-                return FALSE;
-            continue;
-        }
-        float t1 = (la - aa) / da, t2 = (ha - aa) / da, s = -1;
-        if (t1 > t2) { float t = t1; t1 = t2; t2 = t; s = 1; }
-        if (t1 > tmin) { tmin = t1; best = axis; sgn = s; }
-        if (t2 < tmax) tmax = t2;
-        if (tmin > tmax)
-            return FALSE;
-    }
-    if (best < 0 || tmin >= 1 || tmax <= 0)
-        return FALSE;
-    if (tmin < 0) {
-        // Behind the entry face: by float noise when resting on it, or really
-        // inside.
-        float da = best == 0 ? d_x : (best == 1 ? d_y : d_z);
-        if (-tmin * fabs(da) > DP_EPS)
-            return FALSE;
-        tmin = 0;
-    }
-    frac = tmin;
-    norm = best == 0 ? '1 0 0' : (best == 1 ? '0 1 0' : '0 0 1');
-    norm *= sgn;
-    return TRUE;
-}
-
-float dp_debug_seq;     // the command the debug lines are about, 0 for none
-float dp_debug_last;    // newest command they have been about
-
-// SV_RunCmd shares its brush-touch set across recursive halves. Replay each
-// whole command afresh; a brush callback may only run at its first impact.
-// Native recovery can also share this set across commands in one packet.
-static int dp_touch_serial, dp_touch_stamp[DP_MAX];
-void DoorPred_BeginCommand() {
-    dp_touch_serial++;
-}
-
-static float dp_move_selected[DP_MAX];
+static float dp_move_selected[DP_MAX], dp_move_solid[DP_MAX];
 
 // Which doors the move can meet: those this player collides with (movement
 // dimensions, independent of trigger and brush-touch permission).  The
 // server's move traces the world with no candidate list, so there is no
 // distance cutoff here either; native PM's 256-unit box was its own.
-void DoorPred_SelectMove() {
+static void DoorPred_SelectMove() {
     for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
         if (d)
@@ -262,52 +209,72 @@ void DoorPred_SelectMove() {
     }
 }
 
-// A command's move, from `from` to where player physics left it, against the
-// doors this player collides with, at server time t.  Player physics never
-// had them, so this is the
-// whole of the collision: stop on the face, slide the rest of the move along
-// it as the engine's slide move would, and take the speed into it away.
-void DoorPred_Clip(entity ent, vector from, float t) {
-    vector to = ent.origin;
-    if (to == from)
-        return;
-    vector grow = '1 1 1' * DP_EPS;
-    for (float i = 0; i < DP_MAX; i++) {
+// The doors as the move's physents: the ones this player collides with, at
+// the command's time, the rest not solid, for the duration of one move.  The
+// move's own nudge and slide then meet them as the server's do.  Not nested
+// with the trace scopes above.
+void DoorPred_BeginMove(entity ent, float t) {
+    DoorPred_SelectMove();
+    for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
-        if (!d || !dp_move_selected[i])
+        if (!d)
             continue;
-        vector o = DoorPred_Pos(i, d, t);
-        vector lo = o + d.dn_bmin - ent.maxs - grow;
-        vector hi = o + d.dn_bmax - ent.mins + grow;
-        float frac;
-        vector n;
-        if (!DP_Sweep(from, to, lo, hi, frac, n))
-            continue;
-        vector hit = from + (to - from) * frac;
-        vector rest = to - hit;
-        rest -= n * (rest * n);
-        // Not against the doors: they are solid where they are drawn, and this
-        // command meets them where they are at its own time, here.
-        float dh = ent.dimension_hit;
-        ent.dimension_hit = dh - (dh & DP_DIM);
-        tracebox(hit, ent.mins, ent.maxs, hit + rest, MOVE_NOMONSTERS, ent);
-        ent.dimension_hit = dh;
-        to = trace_endpos;
-        float into = ent.velocity * n;
-        if (into < 0)
-            ent.velocity -= n * into;
-        // SV_RunCmd invokes brush touches after the completed collision move.
-        // door_touch applies this before its activation/debounce checks.
-        if (d.dn_touches && pstate_pred.playerclass == PC_SPY &&
-            dp_touch_stamp[i] != dp_touch_serial) {
-            dp_touch_stamp[i] = dp_touch_serial;
-            Feign_FuncTouch(ent, &pstate_pred.tfstate, FALSE);
+        dp_move_solid[i] = d.solid;
+        if (!dp_move_selected[i] && d.solid != SOLID_NOT) {
+            d.solid = SOLID_NOT;
+            setorigin(d, d.origin);
         }
-        if (CVARF(pm_doorsdebug) && dp_debug_seq)
-            printf("DPC seq=%.0f t=%.4f door=%.0f doorz=%.2f frac=%.3f n=%v to=%v\n",
-                   dp_debug_seq, t, d.dn_doornum, o_z, frac, n, to);
     }
-    ent.origin = to;
+    DoorPred_MoveForTrace(t);
+}
+
+void DoorPred_EndMove() {
+    DoorPred_RestoreAfterTrace();
+    for (int i = 0; i < DP_MAX; i++) {
+        entity d = dp_door[i];
+        if (!d)
+            continue;
+        if (d.solid != dp_move_solid[i]) {
+            d.solid = dp_move_solid[i];
+            setorigin(d, d.origin);
+        }
+    }
+}
+
+float dp_debug_seq;     // the command the debug lines are about, 0 for none
+float dp_debug_last;    // newest command they have been about
+
+// SV_RunCmd shares its brush-touch set across recursive halves. Replay each
+// whole command afresh; a brush callback may only run at its first impact.
+// Native recovery can also share this set across commands in one packet: the
+// set is cleared once per SV_PreRunCmd, and a packet that recovers lost
+// commands runs several.  Not mirrored, and it cannot be: which commands
+// share a packet is decided by loss the client learns of only from the
+// acknowledgement, after it has already predicted them.  A feigned spy
+// stopped by a door on the first of a recovered pair is stopped again on the
+// second here, where native keeps the second's sideways velocity; the
+// snapshot corrects it.
+static int dp_touch_serial, dp_touch_stamp[DP_MAX];
+void DoorPred_BeginCommand() {
+    dp_touch_serial++;
+}
+
+// SV_RunCmd calls the touch of each brush the move ran into, after the move;
+// door_touch is where a feigning spy's contact is noticed.  The move's own
+// touch list says which doors those were.
+void DoorPred_BrushTouches(entity ent) {
+    if (pstate_pred.playerclass != PC_SPY)
+        return;
+    for (float k = 0; k < pmqc.numtouch; k++) {
+        entity d = pmqc.touched[k];
+        if (!d || !d.dp_slot || !d.dn_touches)
+            continue;
+        float i = d.dp_slot - 1;
+        if (dp_touch_stamp[i] == dp_touch_serial)
+            continue;
+        dp_touch_stamp[i] = dp_touch_serial;
+        Feign_FuncTouch(ent, &pstate_pred.tfstate, FALSE);
+    }
 }
 
 // Native player physics links the final hull and touches overlapping fields

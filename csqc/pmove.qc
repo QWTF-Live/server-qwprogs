@@ -2047,20 +2047,17 @@ void PMQC_ClientVars() {
 }
 
 // One command, or one half of one, through the QuakeC move the server runs
-// for us (share/playermove.qc).  The doors are still clipped after it by
-// DoorPred_Clip at this command's time, so the move must not meet their
-// drawn copies itself: their dimension is left out of what it hits.
+// for us (share/playermove.qc).  The caller has the doors standing where
+// this command meets them (DoorPred_BeginMove); the move traces them as the
+// server traces its own.
 static void PM_RunQCMove(entity ent, float msec, float dead) {
     // What the server takes from the player: its maxspeed, its gravity
     // multiplier (undefined when the world has none, and then unused).
     pmqc_vars.maxspeed = getstatf(STAT_MOVEVARS_MAXSPEED);
     pmqc_vars.entgravity = pmqc_vars.gravity ? getstatf(STAT_MOVEVARS_ENTGRAVITY) : 1;
-    float dh = ent.dimension_hit;
-    ent.dimension_hit = dh - (dh & DP_DIM);
     PMQC_Begin(ent, PMQC_TypeFor(ent, dead), pm.waterjump_time);
     PMQC_RunCommand(msec, PMQC_CmdAngles(input_angles), input_movevalues, input_buttons);
     PMQC_Finish(ent);
-    ent.dimension_hit = dh;
     pm.waterjump_time = pmqc.waterjumptime;
 }
 
@@ -2103,7 +2100,39 @@ static void RunPlayerPreThink(float paused, float door_t) {
         ent.velocity = '0 0 0';
 }
 
-static void RunPlayerPhysics(float command_step = 0) {
+// One half of a command (at most 50 ms), with the doors standing where this
+// command's time has them.  They stand in world coordinates while a ride
+// shifts the player into the pusher's snapshot frame; a door within reach of
+// a moving lift would be met the shift's worth off, which is left.
+static void RunPlayerPhysicsHalf(float msec, float door_t, vector ride_shift) {
+    entity ent = pm.ent;
+    input_timelength = msec * 0.001;
+    if (DoorPred_Active())
+        DoorPred_BeginMove(ent, door_t);
+    PM_RunQCMove(ent, msec, FALSE);
+    if (DoorPred_Active()) {
+        DoorPred_EndMove();
+        ent.origin -= ride_shift;
+        DoorPred_BrushTouches(ent);
+        DoorPred_Touch(ent, door_t);
+        ent.origin += ride_shift;
+    }
+}
+
+// A command longer than 50 ms moves in the halves SV_RunCmd made of it, the
+// odd millisecond to the second; the doors are clipped per half, as each
+// half's move must see the velocity the last left.
+static void RunPlayerPhysicsStep(float msec, float door_t, vector ride_shift) {
+    if (msec > 50) {
+        float first = floor(msec / 2);
+        RunPlayerPhysicsStep(first, door_t, ride_shift);
+        RunPlayerPhysicsStep(msec - first, door_t, ride_shift);
+    } else {
+        RunPlayerPhysicsHalf(msec, door_t, ride_shift);
+    }
+}
+
+static void RunPlayerPhysics(float command_step = 0, vector ride_shift = '0 0 0') {
     entity ent = pm.ent;
 
     pm.last_vel_z = ent.velocity_z;
@@ -2117,10 +2146,10 @@ static void RunPlayerPhysics(float command_step = 0) {
         (world_time < pstate_server.pmove.pausetime ||
          game_state.is_ceasefire || getstatf(STAT_PAUSED));
     RunPlayerPreThink(paused, world_time);
-    if (DoorPred_Active())
-        DoorPred_SelectMove();
+    float held_step = input_timelength;
     // The builtin's own rounding of the command length to whole milliseconds.
-    PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), FALSE);
+    RunPlayerPhysicsStep(floor(held_step * 1000 + 0.5), world_time, ride_shift);
+    input_timelength = held_step;
     // The move's own reading of the fluid, for the next PreThink.
     pm.waterlevel = ent.waterlevel;
     pm.watertype = ent.watertype;
@@ -2199,10 +2228,8 @@ static void RunFrozenMovement(float endframe) {
     input_servertime = held_servertime;
 }
 
-// A corpse's command in the halves SV_RunCmd made of it, the doors clipped
-// after each at this command's time: native PM_DEAD still collides with
-// brushes, but door_trigger_touch rejects a dead player, so the withheld door
-// copy is ours to collide with.
+// A corpse's command in the halves SV_RunCmd made of it, the doors standing
+// where this command's time has them, as for the living.
 static void RunDeadPhysicsStep(float msec, float door_t) {
     if (msec > 50) {
         float first = floor(msec * 0.5);
@@ -2211,13 +2238,16 @@ static void RunDeadPhysicsStep(float msec, float door_t) {
         return;
     }
     entity ent = pm.ent;
-    if (DoorPred_Active())
-        DoorPred_SelectMove();
-    vector moved_from = ent.origin;
     input_timelength = msec * 0.001;
+    // PM_DEAD: no acceleration, friction and gravity still.  The engine
+    // builtin on the client had no such type; the move does.  The doors are
+    // solid to a corpse as to anyone; door_trigger_touch rejects the dead,
+    // so no field is touched for it.
+    if (DoorPred_Active())
+        DoorPred_BeginMove(ent, door_t);
     PM_RunQCMove(ent, msec, TRUE);
     if (DoorPred_Active())
-        DoorPred_Clip(ent, moved_from, door_t);
+        DoorPred_EndMove();
 }
 
 static void RunDeadMovement(float endframe) {
@@ -2248,16 +2278,21 @@ static void RunDeadMovement(float endframe) {
         // input, as the server does for the dead player.
         input_buttons = 0;
         input_movevalues = '0 0 0';
-        // PlayerDeathThink, from PreThink once per command: a grounded corpse
-        // past the dying animation slows.
-        if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
-            Corpse_Slow(ent);
         dp_debug_seq = 0;
         if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
             dp_debug_seq = pm.seq;
             dp_debug_last = pm.seq;
         }
         float door_t = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
+        // PlayerDeathThink, from PreThink once per command: a grounded corpse
+        // past the dying animation slows.
+        if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND)) {
+            float speed = vlen(ent.velocity);
+            if (speed <= 20)
+                ent.velocity = '0 0 0';
+            else
+                ent.velocity *= (speed - 20) / speed;
+        }
         DoorPred_BeginCommand();
         RunDeadPhysicsStep(floor(duration * 1000 + 0.5), door_t);
         input_timelength = duration;
@@ -2387,28 +2422,22 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
             pm.riding = FALSE;
         vector ride_at = pm_ride_msg.at;
         vector ride_shift = pm.riding ? ride_at - PM_RidePos(pm.interp_t) : '0 0 0';
+        dp_debug_seq = 0;
+        if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
+            dp_debug_seq = pm.seq;
+            dp_debug_last = pm.seq;
+        }
         ent.origin += ride_shift;
         DoorPred_BeginCommand();
-        RunPlayerPhysics(step);
+        RunPlayerPhysics(step, ride_shift);
         if (pm.riding && (ent.flags & FL_ONGROUND) &&
             fabs(ent.origin_z - ride_at_z - pm.ride_hz) > 1)
             pm.riding = FALSE;   // stood on something else: off it
         ent.origin -= ride_shift;
 
-        // Doors: the engine copy is not sent while we predict them, so this is
-        // the whole of the collision, at the time the server runs this command:
-        // the world time its clock reaches at the end of it (the server's
-        // command clock is the end of the command it runs, and the skew is that
-        // clock less world time, measured there).
+        // Each native physics step collides and touches doors at this command's
+        // world instant. Save the final boundary shown for the whole command.
         if (DoorPred_Active()) {
-            float door_t = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
-            dp_debug_seq = 0;
-            if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
-                dp_debug_seq = pm.seq;
-                dp_debug_last = pm.seq;
-            }
-            DoorPred_Clip(ent, pm_moved_from, door_t);
-            DoorPred_Touch(ent, door_t);
             if (pm.seq != clientcommandframe)
                 DoorPred_DebugShown(pm.seq, ent.origin);
         }

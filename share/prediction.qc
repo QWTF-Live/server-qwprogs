@@ -14,6 +14,7 @@
 
 // These bits are outside the native floor/jump/fluid mask on the wire.
 const float PMW_CUSTOM_HULL = 1;
+const float PMW_FEIGNED = 2, PMW_CANT_MOVE = 4;
 const float PMW_JUMP_HELD = 8;   // the move's own jump debounce (pmove_flags), not the QC's
 string wp_version = "v1.1";
 
@@ -920,9 +921,16 @@ void TFL_RecvPredictState() {
             (FL_ONGROUND | FL_JUMPRELEASED | FL_WATERJUMP | FL_INWATER);
         if (custom_hull)
             move_flags |= PMW_CUSTOM_HULL;
+        // A lost mode/state delta must not leave a newer movement snapshot
+        // paired with an old freeze or feign state until the periodic refresh.
+        if (GETF(tfstate) & TFSTATE_FEIGNED)
+            move_flags |= PMW_FEIGNED;
+        if (GETF(tfstate) & TFSTATE_CANT_MOVE)
+            move_flags |= PMW_CANT_MOVE;
         if (self.pmove_flags & PMF_JUMP_HELD)
             move_flags |= PMW_JUMP_HELD;
         WriteShort(MSG_MULTICAST, move_flags);
+        COMM(Byte, movetype);
         // PM clears the timer before a falling/grounded player's next move:
         // send that effective state rather than the stale timer field.
         WriteFloat(MSG_MULTICAST, (self.velocity.z < 0 || (self.flags & FL_ONGROUND)) ? 0 : self.teleport_time);
@@ -932,8 +940,14 @@ void TFL_RecvPredictState() {
         COMM_PM(Float, gravitydir[2]);
         COMM_PM(Short, flags);
         float custom_hull = (pstate_server.pmove.flags & PMW_CUSTOM_HULL) != 0;
+        COMM(Byte, movetype);
+        pstate_server.tfstate &= ~(TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
+        if (pstate_server.pmove.flags & PMW_FEIGNED)
+            pstate_server.tfstate |= TFSTATE_FEIGNED;
+        if (pstate_server.pmove.flags & PMW_CANT_MOVE)
+            pstate_server.tfstate |= TFSTATE_CANT_MOVE;
         pstate_server.pmove.jump_held = (pstate_server.pmove.flags & PMW_JUMP_HELD) != 0;
-        pstate_server.pmove.flags &= ~(PMW_CUSTOM_HULL | PMW_JUMP_HELD);
+        pstate_server.pmove.flags &= ~(PMW_CUSTOM_HULL | PMW_FEIGNED | PMW_CANT_MOVE | PMW_JUMP_HELD);
         pstate_server.pmove.mins = VEC_HULL_MIN;
         pstate_server.pmove.maxs = VEC_HULL_MAX;
         COMM_PM(Float, waterjump_time);

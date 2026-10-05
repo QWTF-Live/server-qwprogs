@@ -167,6 +167,18 @@ void Conc_Stumble(entity ent, float stumble, float flip) {
     ent.velocity_y = rint(flip * ent.velocity_x + stumble);
 }
 
+// Brush contacts run after movement, including contacts with a closed door
+// whose activation or message is throttled. The native spy touch still stops
+// horizontal motion in that case.
+void Feign_FuncTouch(entity ent, float* state, float dontstopdead) {
+    if (!(*state & TFSTATE_FEIGNED))
+        return;
+    ent.velocity.x = ent.velocity.y = 0;
+    ent.movetype = MOVETYPE_TOSS;
+    if (!dontstopdead)
+        *state |= TFSTATE_CANT_MOVE;
+}
+
 // Feigned PreThink uses the fluid state retained by the preceding move.
 // Even at waterlevel one it forces a submerged state and a sinking velocity.
 void Feign_WaterMove(entity ent, float* depth, float* fluid) {

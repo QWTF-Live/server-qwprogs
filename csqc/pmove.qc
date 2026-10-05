@@ -23,6 +23,7 @@ static struct PMS_Data {
     float conc_tfstate, conc_cap_time;
     float waterjump_time;
     float waterlevel, watertype;
+    float feign_tfstate, feign_movetype;
     // Per nudge slot, the command its push landed on in the lineage that
     // produced this state -- so a replay resumed from it does not land the
     // push again.  Part of the state rather than a global: a replay that
@@ -56,6 +57,7 @@ static struct {
     float conc_tfstate, conc_cap_time;
     float waterjump_time;
     float waterlevel, watertype;
+    float feign_tfstate;
     float last_nudge;
     float nudge_fired[PM_NUDGES];   // the running copy of the state's
     float ride_ent, riding;         // and of its ride
@@ -453,6 +455,8 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     pmsd->waterjump_time = pm.waterjump_time;
     pmsd->waterlevel = pm.waterlevel;
     pmsd->watertype = pm.watertype;
+    pmsd->feign_tfstate = pm.feign_tfstate;
+    pmsd->feign_movetype = ent.movetype;
     for (float i = 0; i < PM_NUDGES; i++)
         pmsd->nudge_fired[i] = pm.nudge_fired[i];
     pmsd->ride_ent = pm.ride_ent;
@@ -494,6 +498,11 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     pm.waterjump_time = pmsd->waterjump_time;
     pm.waterlevel = pmsd->waterlevel;
     pm.watertype = pmsd->watertype;
+    pm.feign_tfstate = pmsd->feign_tfstate;
+    if (pm.feign_tfstate & TFSTATE_FEIGNED)
+        ent.movetype = pmsd->feign_movetype;
+    else if (game_state.is_player)
+        ent.movetype = MOVETYPE_WALK;
     for (float i = 0; i < PM_NUDGES; i++)
         pm.nudge_fired[i] = pmsd->nudge_fired[i];
     pm.ride_ent = pmsd->ride_ent;
@@ -2229,6 +2238,7 @@ static void RunDeadMovement(float endframe) {
             dp_debug_last = pm.seq;
         }
         float door_t = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
+        DoorPred_BeginCommand();
         RunDeadPhysicsStep(floor(duration * 1000 + 0.5), door_t);
         input_timelength = duration;
         if (pm.seq != clientcommandframe) {
@@ -2282,20 +2292,39 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         PM_ActivatePMS(pmsd);
     }
 
+    // A previous replay can have reached a brush contact or an unfeign that
+    // the latest snapshot does not contain. Resume its own feign state.
+    if (pm.feign_tfstate & TFSTATE_FEIGNED) {
+        pstate_pred.tfstate &= ~(TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
+        pstate_pred.tfstate |= pm.feign_tfstate;
+    } else {
+        pstate_pred.tfstate &= ~TFSTATE_FEIGNED;
+        if (pstate_server.tfstate & TFSTATE_FEIGNED) {
+            pstate_pred.tfstate &= ~TFSTATE_CANT_MOVE;
+            pstate_pred.tfstate |= pm.feign_tfstate & TFSTATE_CANT_MOVE;
+        }
+    }
+    float movement_tfstate = pstate_pred.tfstate;
     if (!game_state.is_spectator &&
-        pstate_server.movetype == MOVETYPE_NONE) {
+        ((pstate_server.movetype == MOVETYPE_NONE &&
+          !(pstate_server.tfstate & TFSTATE_FEIGNED)) ||
+         ((pm.feign_tfstate & TFSTATE_FEIGNED) && ent.movetype == MOVETYPE_NONE))) {
         RunFrozenMovement(endframe);
+        pstate_pred.tfstate = saved_tfstate;
         return;
     }
 
     if (!game_state.is_spectator && !game_state.is_alive) {
         RunDeadMovement(endframe);
+        if (pstate_pred.tfstate & TFSTATE_FEIGNED)
+            pm.feign_tfstate = pstate_pred.tfstate & (TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
+        pstate_pred.tfstate = saved_tfstate;
         return;
     }
 
     pstate_pred.conc_state = pm.conc_state;
     pstate_pred.prng_base[PRNG_CONC] = pm.conc_prng;
-    pstate_pred.tfstate = (saved_tfstate & ~(TFSTATE_CONC | TFSTATE_CONC_CAP)) |
+    pstate_pred.tfstate = (movement_tfstate & ~(TFSTATE_CONC | TFSTATE_CONC_CAP)) |
                          pm.conc_tfstate;
     pstate_pred.conc_cap_time = pm.conc_cap_time;
 
@@ -2331,6 +2360,7 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         vector ride_at = pm_ride_msg.at;
         vector ride_shift = pm.riding ? ride_at - PM_RidePos(pm.interp_t) : '0 0 0';
         ent.origin += ride_shift;
+        DoorPred_BeginCommand();
         RunPlayerPhysics(step);
         if (pm.riding && (ent.flags & FL_ONGROUND) &&
             fabs(ent.origin_z - ride_at_z - pm.ride_hz) > 1)
@@ -2357,18 +2387,30 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
 
         PM_PushVolumes(ent, pm_moved_from);
 
+        // Alive PostThink updates concussion before dash and the knock drain.
+        // A stumble transforms horizontal velocity, so these cannot commute.
+        if (pm.seq != clientcommandframe && (pstate_pred.tfstate & TFSTATE_CONC))
+            Conc_Update(&pstate_pred.conc_state, ent,
+                        pm.interp_t + step, pm.interp_t);
+
+        float feign_stop = (pstate_pred.tfstate & TFSTATE_FEIGNED) &&
+                          (pstate_pred.tfstate & TFSTATE_CANT_MOVE) &&
+                          !(pm.feign_tfstate & TFSTATE_CANT_MOVE);
+        if (feign_stop) {
+            // FO_HandleTFStateUpdate clears velocity after ConcUpdate, but
+            // before the late knock/grenade drain and projectile crossings.
+            ent.velocity = '0 0 0';
+        }
         PM_CheckMissileHits(ent, pm_moved_from, pm.interp_t, pm.interp_t + step);
 
         if (pm.seq != clientcommandframe) {
             float slack = 0;
             PM_ApplyNudges(ent, pm.seq, pm.interp_t, pm.interp_t + step, slack);
-
-            if (pstate_pred.tfstate & TFSTATE_CONC) {
-                Conc_Update(&pstate_pred.conc_state, pm.ent,
-                            pm.interp_t + step, pm.interp_t);
-            }
         }
 
+        if (pstate_pred.tfstate & TFSTATE_FEIGNED) {
+            pm.feign_tfstate = pstate_pred.tfstate & (TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
+        }
 #if RJ_TRACE
         {
             RJ_Shown* sh = &rj_shown[pm.seq % RJ_NSHOWN];
@@ -3072,6 +3114,11 @@ void PM_ServerUpdate() {
     pm.waterjump_time = pstate_server.pmove.waterjump_time;
     pm.waterlevel = pstate_server.pmove.waterlevel;
     pm.watertype = pstate_server.pmove.watertype;
+    pm.feign_tfstate = pstate_server.tfstate & (TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
+    if (pm.feign_tfstate & TFSTATE_FEIGNED)
+        pm.ent.movetype = pstate_server.movetype;
+    else if (game_state.is_player)
+        pm.ent.movetype = MOVETYPE_WALK;
 
     if (servercommandframe < rj_trace_until_seq)
         rj_trace("C: sv scf=%.0f svt=%.3f org=%v vel=%v\n",

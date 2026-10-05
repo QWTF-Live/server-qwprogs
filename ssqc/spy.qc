@@ -82,14 +82,7 @@ float (entity pe_player) Spy_CheckArea = {
 
 void (entity pe_player, float dontstopdead) Spy_CheckForFuncTouch = {
     if (pe_player.classname == "player" && pe_player.playerclass == PC_SPY) {
-        if (IsFeigned(pe_player)) {
-            pe_player.velocity_x = 0;
-            pe_player.velocity_y = 0;
-            pe_player.movetype = MOVETYPE_TOSS;
-            //This is needed for plats that have a virtual presence and this causes you to fall slowly when inside it
-            if(!dontstopdead)
-                pe_player.tfstate |= TFSTATE_CANT_MOVE;
-        }
+        Feign_FuncTouch(pe_player, &pe_player.tfstate, dontstopdead);
     }
 };
 

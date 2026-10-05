@@ -240,6 +240,14 @@ static float DP_Sweep(vector a, vector b, vector lo, vector hi, __out float frac
 float dp_debug_seq;     // the command the debug lines are about, 0 for none
 float dp_debug_last;    // newest command they have been about
 
+// SV_RunCmd shares its brush-touch set across recursive halves. Replay each
+// whole command afresh; a brush callback may only run at its first impact.
+// Native recovery can also share this set across commands in one packet.
+static int dp_touch_serial, dp_touch_stamp[DP_MAX];
+void DoorPred_BeginCommand() {
+    dp_touch_serial++;
+}
+
 // A command's move, from `from` to where player physics left it, against every
 // door at server time t.  Player physics never had the doors, so this is the
 // whole of the collision: stop on the face, slide the rest of the move along
@@ -273,6 +281,12 @@ void DoorPred_Clip(entity ent, vector from, float t) {
         float into = ent.velocity * n;
         if (into < 0)
             ent.velocity -= n * into;
+        // SV_RunCmd invokes brush touches after the completed collision move.
+        // door_touch applies this before its activation/debounce checks.
+        if (pstate_pred.playerclass == PC_SPY && dp_touch_stamp[i] != dp_touch_serial) {
+            dp_touch_stamp[i] = dp_touch_serial;
+            Feign_FuncTouch(ent, &pstate_pred.tfstate, FALSE);
+        }
         if (CVARF(pm_doorsdebug) && dp_debug_seq)
             printf("DPC seq=%.0f t=%.4f door=%.0f doorz=%.2f frac=%.3f n=%v to=%v\n",
                    dp_debug_seq, t, d.dn_doornum, o_z, frac, n, to);

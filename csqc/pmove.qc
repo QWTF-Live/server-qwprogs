@@ -1077,13 +1077,12 @@ static float PM_ExplosionReaches(vector src, vector targ, float world_time) {
     return reached;
 }
 
-// Blast pushes use the combat path's CANT_MOVE gate. Conc launches use
-// T_RadiusBounce instead: planting/disarming is still WALK, and its speed is
-// zeroed when the freeze flag changes, not on every command after a launch.
+// Blast pushes use the combat path's WALK and CANT_MOVE gates. Native
+// T_RadiusBounce also launches feigned TOSS/NONE players and frozen players.
 static float PM_PushAllowed(float bounce = FALSE) {
     if (!bounce && (pstate_pred.tfstate & TFSTATE_CANT_MOVE))
         return FALSE;
-    if (pstate_server.movetype != MOVETYPE_WALK)
+    if (!bounce && pstate_server.movetype != MOVETYPE_WALK)
         return FALSE;
     if (game_state.is_ceasefire)
         return FALSE;
@@ -1527,7 +1526,7 @@ static void PM_AddNudgeBounce(float itime, entity ent, float dmg) {
     ent.removefunc = PM_RemoveSelfNudges;
 }
 
-static void PM_NudgeBounce(PM_Nudge* nudge, entity ent, float back) {
+static void PM_NudgeBounce(PM_Nudge* nudge, entity ent, float back, float command_end) {
     if (!PM_PushAllowed(TRUE))
         return;
 
@@ -1552,8 +1551,9 @@ static void PM_NudgeBounce(PM_Nudge* nudge, entity ent, float back) {
                     points, ent.velocity - before, nudge->src_no, clientcommandframe);
     }
 
+    // Native Bounce_Knock runs in PostThink at the complete command's clock.
     NB_ConcCapAction(ent, pstate_pred.playerclass, &pstate_pred.tfstate,
-                     pm.interp_t, &pstate_pred.conc_cap_time, kLaunch);
+                     command_end, &pstate_pred.conc_cap_time, kLaunch);
 }
 
 
@@ -2003,7 +2003,7 @@ static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, fl
                 // push and not its direction.
                 float back = max(eitime - n->itime, 0);
                 if (n->blast.type == KNOCK_BOUNCE)
-                    PM_NudgeBounce(n, ent, back);
+                    PM_NudgeBounce(n, ent, back, eitime);
                 else
                     PM_NudgeExplosion(n, ent, back);
                 break;
@@ -2167,9 +2167,20 @@ static void RunFrozenMovement(float endframe) {
                 ent.velocity = '0 0 0';
         }
         pm.waterlevel = PM_GetWaterLevel(ent.origin, &pm.watertype);
-        if (pm.seq != clientcommandframe)
+        // NONE skips physics, but native PostThink still updates living
+        // concussion state and drains launches after the move. A launch's
+        // velocity survives until the next command's PreThink water action.
+        if (pm.seq != clientcommandframe) {
+            if (game_state.is_alive && (pstate_pred.tfstate & TFSTATE_CONC))
+                Conc_Update(&pstate_pred.conc_state, ent,
+                            pm.interp_t + step, pm.interp_t);
+        }
+        PM_CheckMissileHits(ent, ent.origin, pm.interp_t, pm.interp_t + step);
+        if (pm.seq != clientcommandframe) {
+            PM_ApplyNudges(ent, pm.seq, pm.interp_t, pm.interp_t + step, 0);
             PMD_Record(pm.seq, ent.origin, ent.origin, ent.velocity,
-                       (ent.flags & FL_ONGROUND) ? 1 : 0, pm.waterlevel, 0);
+                       (ent.flags & FL_ONGROUND) ? 1 : 0, pm.waterlevel, nudge_sig);
+        }
         pm.interp_t += step;
         pm.seq++;
     }
@@ -2305,16 +2316,12 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         }
     }
     float movement_tfstate = pstate_pred.tfstate;
-    if (!game_state.is_spectator &&
+    float frozen = !game_state.is_spectator &&
         ((pstate_server.movetype == MOVETYPE_NONE &&
           !(pstate_server.tfstate & TFSTATE_FEIGNED)) ||
-         ((pm.feign_tfstate & TFSTATE_FEIGNED) && ent.movetype == MOVETYPE_NONE))) {
-        RunFrozenMovement(endframe);
-        pstate_pred.tfstate = saved_tfstate;
-        return;
-    }
+         ((pm.feign_tfstate & TFSTATE_FEIGNED) && ent.movetype == MOVETYPE_NONE));
 
-    if (!game_state.is_spectator && !game_state.is_alive) {
+    if (!frozen && !game_state.is_spectator && !game_state.is_alive) {
         RunDeadMovement(endframe);
         if (pstate_pred.tfstate & TFSTATE_FEIGNED)
             pm.feign_tfstate = pstate_pred.tfstate & (TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
@@ -2330,7 +2337,10 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
 
     ASSERTF_GT(pm.seq, 0);
 
-    while (pm.seq <= endframe) {
+    if (frozen)
+        RunFrozenMovement(endframe);
+
+    while (!frozen && pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
 
@@ -2443,7 +2453,8 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
     }
 
     // Add in anything that was applied after (for low packet rate protocols)
-    input_angles = view_angles;
+    if (!frozen)
+        input_angles = view_angles;
 
     pm.conc_state = pstate_pred.conc_state;
     pm.conc_prng = pstate_pred.prng_base[PRNG_CONC];

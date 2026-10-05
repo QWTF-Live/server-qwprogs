@@ -1099,12 +1099,25 @@ static int next_knock_order;
 // next one replaces.  Notices written in one frame share that datagram, so an
 // order and the held blast that relies on it arrive or are lost together.
 
+// Whether the client predicts this kind of knock at all -- its own, or another
+// player's (pm_knock_self, pm_knock_other) -- which is what its reader tests
+// before using a notice.  Judged by who fired the source, as the reader
+// judges KF_SELF; by a resend the source may be gone, so the identity captured
+// on the first send stands in for it.
+static float Knock_Wanted(entity k, entity source) {
+    if (!ClientPred_Enabled(k.owner, CSQC_PMOVE))
+        return FALSE;
+    entity by = k.knock_src_set ? k.knock_src_owner : source.owner;
+    return ClientPred_Enabled(k.owner, by == k.owner ? CSQC_KNOCK_SELF : CSQC_KNOCK_OTHER);
+}
+
 // Order belongs to the queued effect, not its projectile's spawn or packet
 // arrival. Send it immediately; an impact can remove the projectile before
 // its next entity update. The pending list itself keeps its existing LIFO.
 void Knock_SendOrder(entity k, entity source) {
-    if (!source || !ClientPred_Enabled(k.owner, CSQC_PMOVE))
+    if (!source)
         return;
+    // The knock's identity, whether or not this client wants to hear of it.
     if (!k.knock_src_set) {
         k.knock_src_set = TRUE;
         k.knock_src_birth = source.created_at;
@@ -1113,6 +1126,8 @@ void Knock_SendOrder(entity k, entity source) {
         k.knock_src_fpp = source.fpp.index;
         k.knock_src_cmd_due = source.blast_cmd_due;
     }
+    if (!Knock_Wanted(k, source))
+        return;
     msg_entity = k.owner;
     WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
     WriteByte(MSG_MULTICAST, MSG_PM_KNOCK_ORDER);
@@ -1135,10 +1150,10 @@ void Knock_SendOrder(entity k, entity source) {
 // A queued blast must survive its projectile disappearing before the client
 // schedules a nudge, or being absent from its entity stream altogether. Carry
 // the launch type and actual schedule; damage blasts also supply their scaling.
-// Native sentry flight
-// uses the same payload it already had, with no shared collision clock.
+// A sentry's rocket, flown by the engine on no clock the client shares, is
+// known to the client by this alone.
 void Knock_SendBlast(entity k, entity source) {
-    if (!source || !ClientPred_Enabled(k.owner, CSQC_PMOVE))
+    if (!source || !Knock_Wanted(k, source))
         return;
     k.knock_source = source;
     msg_entity = k.owner;

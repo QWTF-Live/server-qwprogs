@@ -3457,10 +3457,9 @@ static void Ghost_RunCommand() {
 void PlayerGren_Apply();
 void PlayerGren_Blast();
 
-void () PlayerPostThink = {
-    PMQC_PacketEnd(self);   // the packet's commands have run
+void PlayerPostThinkCommand() {
     Sentry_CheckAimStat(self);
-    // Run the weapon, think and predict-state path on the command clock, so
+    // Run weapon and think work on the command clock, so
     // every schedule set here and every comparison against it uses the clock
     // the client rebuilds from the echoed state plus exact frame lengths: the
     // fire frame then falls out the same on both sides.  Anything needing
@@ -3500,38 +3499,45 @@ void () PlayerPostThink = {
         PlayerGren_Blast();
     self.cmd_clock_skew = cmd_real_time ? time - cmd_real_time : 0;
 
-    // The crossing check has to run before the state for this command goes out.
-    // It ends in self.touch(), which for a direct hit pushes the player, and
-    // sending first meant the pmove block carried the velocity from before that
-    // push while the command's own journal carried it from after.  The client
-    // reconciles against the pmove block, so its replay rebuilt the following
-    // command without a push the server had already applied: the whole of it
-    // came back as a correction one command later, 812 u/s and 93 units in the
-    // trace that found this, twice in one run and both of them direct hits.
-    //
-    // Run in the same clock it always was -- world time, outside the command
-    // warp -- and the warp is restored afterwards for Predict_Update, which
-    // reads cmd_real_time for the skew it has just been handed.
-    float warp_time = time, warp_real = cmd_real_time;
+    // The rest runs at world time, outside the command warp.
     time = held_time;
     cmd_real_time = 0;
+
+    // The crossing check ends in self.touch(), which for a direct hit pushes
+    // the player.  It runs here so that the command's journal and the state
+    // the packet publishes (PlayerPostThink) both carry that push: a state
+    // sent ahead of it left the client's replay to rebuild the next command
+    // without the push, and the whole of it came back as a correction.
     if (RewindFlagEnabled(REWIND_PROJ_CROSSING))
         Antilag_CrossCheck(self);
-    time = warp_time;
-    cmd_real_time = warp_real;
 
-    Predict_Update(TRUE);
     if (!ghosted)
         Ghost_Snapshot();
-
-    time = held_time;
-    cmd_real_time = 0;
 
     self.al_cmd_prev = self.origin;
     PP_PlayerPostThink();
     PlayerPeriodicThink(TRUE);
     PMD_EndCommand(self);
     self.pm_in_command = FALSE;
+}
+
+void () PlayerPostThink = {
+    // The movement hook finished every command already. Engine physics paths
+    // that did not use the hook still finish their normal PostThink here.
+    if (self.pm_in_command)
+        PlayerPostThinkCommand();
+    PMQC_PacketEnd(self);
+
+    // Keep publication at packet end: filter redundancy and periodic
+    // refreshes must not be consumed by several recovered commands at once.
+    float packet_time = time;
+    if (self.cmd_clock) {
+        cmd_real_time = time;
+        time = self.cmd_clock;
+    }
+    Predict_Update(TRUE);
+    time = packet_time;
+    cmd_real_time = 0;
 };
 
 void () UpdateAllClientsTeamScores = {

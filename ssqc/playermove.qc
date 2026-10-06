@@ -4,7 +4,10 @@
 // With this function defined the engine runs PlayerPreThink once per command
 // and then calls here, and runs none of its own movement -- not even the
 // halving of a command longer than 50 ms, which is now the move's to do.
-// PlayerPostThink is unchanged: once per packet, after every command in it.
+// The hook finishes each whole command through PlayerPostThinkCommand.
+// Fire weapons and drain knocks before recovery moves the next command. The
+// engine's final PostThink call publishes their final state and clears the
+// packet's touch set.
 //
 // Who gets which move:
 //   - A player predicting movement (PF_PMOVE) runs the QuakeC move, the same
@@ -131,7 +134,7 @@ static void PMQC_EngineMove(float msec) {
 }
 
 // SV_PreRunCmd clears the engine's touched set before a packet's commands;
-// PlayerPostThink runs once per packet, after them, and clears ours.  The
+// The engine's final PlayerPostThink call, after them, clears ours. The
 // engine's move here keeps the packet's set too: the fork's builtin leaves
 // it alone under the hook rather than clearing it per call.
 void PMQC_PacketEnd(entity pl) {
@@ -261,13 +264,13 @@ void SV_RunClientCommand() {
     if (self.is_spectator || self.classname != "player" || pmqc_mode == 0 ||
         !(self.predict_flags & PF_PMOVE)) {
         PMQC_EngineMove(msec);
-        return;
-    }
-    if (pmqc_mode == 2) {
+    } else if (pmqc_mode == 2) {
         PMQC_ShadowMove(msec);
         PMQC_EngineMove(msec);
         PMQC_Compare(msec);
-        return;
+    } else {
+        PMQC_QCMove(msec);
     }
-    PMQC_QCMove(msec);
+    if (!self.is_spectator && self.classname == "player")
+        PlayerPostThinkCommand();
 }

@@ -2883,6 +2883,21 @@ static void CmdClock_Update() {
     self.cmd_stamp_clock = sclk;
 }
 
+// Feign water, jump and pause work precede movement once per command.
+// A death ghost restores alive state after the real body's PreThink returned.
+static void PlayerMovePreThink() {
+    if (IsFeigned(self)) {
+        Feign_WaterMove(self, &self.waterlevel, &self.watertype);
+    } else {
+        if (self.button2)
+            PlayerJump();
+        else
+            self.flags |= FL_JUMPRELEASED;
+    }
+    if (time < self.pausetime || cease_fire == 1)
+        self.velocity = '0 0 0';
+}
+
 void () PlayerPreThink = {
     // With SV_RunClientCommand defined the engine calls this from its hook
     // path, which does not write the command's sequence and stamp onto the
@@ -3021,18 +3036,8 @@ void () PlayerPreThink = {
                 }
             }
         }
-        Feign_WaterMove(self, &self.waterlevel, &self.watertype);
-    } else {
-        if (self.button2) {
-            PlayerJump();
-        } else {
-            self.flags = self.flags | FL_JUMPRELEASED;
-        }
     }
-
-    if ((time < self.pausetime) || (cease_fire == 1)) {
-        self.velocity = '0 0 0';
-    }
+    PlayerMovePreThink();
 
     // Catch all.
     FO_WeapState ws;
@@ -3330,6 +3335,7 @@ static entity ghost_stash;   // the player's own state while the ghost runs a co
 #define GHOST_CLASSNAME "predghost"
 
 static void Ghost_Neutralise(entity e) {
+    e.ghost_movetype = e.movetype;
     e.classname = GHOST_CLASSNAME;
     e.solid = SOLID_NOT;
     e.movetype = MOVETYPE_NONE;
@@ -3407,10 +3413,10 @@ static void Ghost_RunCommand() {
     copyentity(self, ghost_stash);
     copyentity(self.ghost, self);
     Ghost_Carry(ghost_stash, self);
-    // Undo the storage neutralisation for the duration: the engine's player
-    // movement takes its type from the entity.
+    // Restore the saved movement type too: a feigned or frozen player must
+    // not become a walking player for the death window.
     self.classname = "player";
-    self.movetype = MOVETYPE_WALK;
+    self.movetype = self.ghost_movetype;
     self.modelindex = ghost_stash.modelindex;
     self.model = ghost_stash.model;
     self.touch = ghost_stash.touch;
@@ -3428,6 +3434,12 @@ static void Ghost_RunCommand() {
 
     ghost_command = TRUE;
     PMQC_LimitVelocity(self, pmqc_maxvelocity);
+    // PreThink uses world time; the surrounding action completion is already
+    // warped to the command clock. Apply movement work to the restored alive copy.
+    float held_time = time;
+    time = RealTime();
+    PlayerMovePreThink();
+    time = held_time;
     PMQC_MoveCommand();
 
     rj_trace("S: ghost seq=%.0f acked=%.3f death=%.3f t=%.3f clk=%.4f",

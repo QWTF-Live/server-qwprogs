@@ -66,6 +66,7 @@ void Knock_SendSentryHit(entity targ, entity source, vector impulse, float momen
 float ghost_command;   // the command being run is the death ghost's: a shot it takes is owned by the real player, but nothing it lays outlives the death
 .entity ghost;
 .float ghost_time;               // real time of the command the ghost was taken after
+.float ghost_movetype;           // live movement type before storage neutralisation
 
 // Command clock (tf_config.cmd_time): the client's stamp shifted by a
 // per-player constant so it reads like server time but advances by exactly

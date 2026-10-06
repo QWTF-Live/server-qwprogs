@@ -3296,6 +3296,7 @@ void PlayerPeriodicThink(float is_player) {
 }
 
 void PlayerKnock_Apply();
+void PMQC_MoveCommand();
 
 // ---- Ghost: commands the client generated before it learned of its death ----
 //
@@ -3304,8 +3305,8 @@ void PlayerKnock_Apply();
 // it.  Whatever it fired in those commands it has already shown itself.
 // Rather than have the client report where it was (the sendevent attack),
 // keep a copy of the player as of its last command applied alive and run
-// those commands against it with the engine's own player physics.  The fire
-// then goes through the normal weapon path at the position the server itself
+// those commands against it with the same command move as the live player.
+// The fire then goes through the normal weapon path at the position the server
 // computes from the actual inputs, on the command clock, with the stamp
 // forward, and credits the real player.  The copy collides with the map only
 // and touches nothing.  Godmode on it lets a push land (T_Damage pushes
@@ -3407,7 +3408,7 @@ static void Ghost_RunCommand() {
     copyentity(self.ghost, self);
     Ghost_Carry(ghost_stash, self);
     // Undo the storage neutralisation for the duration: the engine's player
-    // physics takes its movement type from the entity.
+    // movement takes its type from the entity.
     self.classname = "player";
     self.movetype = MOVETYPE_WALK;
     self.modelindex = ghost_stash.modelindex;
@@ -3421,16 +3422,18 @@ static void Ghost_RunCommand() {
     // fires still hits normally -- zeroing dimension_hit, as this did before the
     // masks split, took its hitscan with it.
     float held_move = self.dimension_move;
-    self.dimension_move = 0;
+    // Zero falls back to dimension_hit. Use a nonzero mask outside DIM_ALL
+    // to exclude entities; the engine includes the world unconditionally.
+    self.dimension_move = DIM_WORLD_ONLY;
 
+    ghost_command = TRUE;
     PMQC_LimitVelocity(self, pmqc_maxvelocity);
-    runstandardplayerphysics(self);
+    PMQC_MoveCommand();
 
     rj_trace("S: ghost seq=%.0f acked=%.3f death=%.3f t=%.3f clk=%.4f",
              self.cmd_sequence, self.cmd_acked_time, self.last_death, RealTime(), self.cmd_clock);
     rj_trace(" att=%.0f org=%v vel=%v\n", self.button0, self.origin, self.velocity);
 
-    ghost_command = TRUE;
     FO_CheckClientThink();
     PlayerPostThinkAlive();
     PlayerKnock_Apply();

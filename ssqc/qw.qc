@@ -260,6 +260,7 @@ float team_no_attack;
 const float DIM_ALL = 255;
 const float DIM_PLAYER = 1;   // dimension_solid of a normal player
 const float DIM_PHASED = 2;   // dimension_solid of a spawn pass-through player
+const float DIM_WORLD_ONLY = 256;   // outside entity masks; pmove always includes the world
 .float spawn_protect_grace;   // window over but someone is inside us: stay pass-through until this, at most
 .float spawn_protect_start;   // when the window began, for the pulse
 .float spawn_pulse_phase;     // accumulated pulse phase, so the rate can change without a jump

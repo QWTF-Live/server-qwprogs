@@ -144,9 +144,14 @@ void PMQC_PacketEnd(entity pl) {
 
 // What the engine does after each half's move: link, touch the triggers the
 // position overlaps, and touch each solid entity the move ran into -- once
-// per entity per packet (its playertouch bitmask).
+// per entity per packet (its playertouch bitmask).  SV_RunCmd went on to call
+// the player's own touch with each of them; the builtin never has, and
+// player_touch's one live test (a spy's disguise) is of both parties, so
+// neither move here does.
 static void PMQC_Touch(entity pl) {
     setorigin(pl, pl.origin);
+    if (ghost_command)
+        return;   // replay only moves against the map and touches nothing
     touchtriggers(pl);
 
     entity held_self = self, held_other = other;
@@ -257,20 +262,26 @@ void PMQC_Status(entity to) {
     }
 }
 
-void SV_RunClientCommand() {
+// Movement only: the live hook and the death ghost finish their own actions.
+void PMQC_MoveCommand() {
     // The builtin's own rounding of the command length to whole milliseconds.
     float msec = floor(input_timelength * 1000 + 0.5);
 
     if (self.is_spectator || self.classname != "player" || pmqc_mode == 0 ||
         !(self.predict_flags & PF_PMOVE)) {
         PMQC_EngineMove(msec);
-    } else if (pmqc_mode == 2) {
+    } else if (pmqc_mode == 2 && !ghost_command) {
+        // A death ghost's commands would pollute the tallies: measure the living.
         PMQC_ShadowMove(msec);
         PMQC_EngineMove(msec);
         PMQC_Compare(msec);
     } else {
         PMQC_QCMove(msec);
     }
+}
+
+void SV_RunClientCommand() {
+    PMQC_MoveCommand();
     if (!self.is_spectator && self.classname == "player")
         PlayerPostThinkCommand();
 }

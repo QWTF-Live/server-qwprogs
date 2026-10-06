@@ -984,6 +984,56 @@ static PM_Nudge* find_nudge_slot() {
 
 .PM_Nudge* nudge;
 
+// An impact or grenade expiry forecast is provisional until confirmed.
+// A new door leg or projectile position can contradict it. Retire its effect
+// and rebuild the flight from its anchor, including after drawing has advanced
+// it into the speculative collision. Local copies keep their launch anchor;
+// native copies keep the last received position/velocity pair.
+void PM_ResetProjectileForecast(entity ent) {
+    float anchor_time = ent.s_time;
+    FO_GrenExp exp;
+    float grenade = (FPP_IsGrenade(ent.fpp.index) &&
+                     FO_GrenGetExp(ent.fpp.gren_type, exp));
+    if (ent.entnum) {
+        if ((!ent.has_fire_clock && !grenade) || ent.forward_knock || !ent.s_time)
+            return;
+    } else {
+        if (!ent.fire_cmd_time || !ent.first_phys_time || !ent.s_time ||
+            time > ent.endtime ||
+            (ent.fpp.index != FPP_ROCKET && ent.fpp.index != FPP_INCENDIARY))
+            return;
+        anchor_time = ent.first_phys_time;
+    }
+
+    PM_Nudge* n = ent.nudge;
+    // A confirmed grenade schedule carries the exact blast point. Owned
+    // rockets can receive a queue order without an authority ratio too.
+    if ((!ent.entnum || grenade) && n && n->src == ent &&
+        n->src_no == ent.entnum && n->src_cseq == ent.created_seq &&
+        n->src_birth == ent.created_at &&
+        (n->queued_order || n->has_held_schedule || n->has_authority_ratio))
+        return;   // the server has already taken over this forecast
+    if (n && n->src == ent && n->src_no == ent.entnum &&
+        n->src_cseq == ent.created_seq && n->src_birth == ent.created_at &&
+        !n->has_held_schedule && !n->has_authority_ratio && n->nat != NA_NONE) {
+        n->nat = NA_NONE;
+        ent.nudge = 0;
+        cache_invalidated = nudges_added = TRUE;
+    }
+    ent.phys_sim_last = ent.phys_sim_voided_at = ent.phys_ended_at = ent.voided = 0;
+    ent.phys_time = anchor_time;
+    ent.velocity = ent.s_velocity;
+    setorigin(ent, ent.s_origin);
+}
+
+void PM_DoorFlightChanged() {
+    for (entity e = findfloat(world, has_fire_clock, TRUE); e;
+         e = findfloat(e, has_fire_clock, TRUE))
+        PM_ResetProjectileForecast(e);
+    for (entity e = predicted_projectiles; e; e = e.pred_next)
+        PM_ResetProjectileForecast(e);
+}
+
 static void PM_RemoveSelfNudges() {
     if (!self.nudge)
         return;
@@ -1710,12 +1760,10 @@ void PM_AddSimExplosion(float itime, entity ent) {
                  time, ent.fpp.index, itime, ent.forward_knock, ent.s_time, ent.created_seq);
         rj_trace(" svt=%.3f ccf=%.0f org=%v\n", pstate_server.server_time, clientcommandframe, ent.origin);
     }
-    // Our own projectile whose copy has reached us with no push time on it.
-    // Our prediction dates the blast the way the server does, from the fire
-    // command plus the travel; the fallback below dates it from this copy's
-    // physics clock, which is our clock and not the server's.  Trading the
-    // first for the second is how we pushed 90 ms early.  Keep what we have.
-    if (ent.entnum && ent.owner == pengine.player_ent && !ent.forward_knock)
+    // Until impact announces a due, an own copy needs the server's fire/flight
+    // pair. The snapshot's position clock alone would date its knock early.
+    if (ent.entnum && ent.owner == pengine.player_ent && !ent.forward_knock &&
+        !ent.has_fire_clock)
         return;
 
     // -1 is AntilagKnock declining: it built no forward push for this shot, so
@@ -1738,6 +1786,12 @@ void PM_AddSimExplosion(float itime, entity ent) {
     if (ent.forward_knock && ent.owner == pengine.player_ent) {
         nat = NA_ITIME_EXPLICIT_EXPIRE;  // Knock forwards are synchronized
         itime = ent.forward_knock;
+    } else if (ent.entnum && ent.owner == pengine.player_ent && ent.has_fire_clock) {
+        // AntilagKnock's duration, including its fire-command threshold. The
+        // INIT pair survives position updates and needs no predicted copy.
+        float flight = max(itime - ent.first_phys_time, 0);
+        nat = NA_ITIME_EXPLICIT_EXPIRE;
+        itime = ent.fpp.cmd_base + (flight > SERVER_FRAME_DT ? flight : 0);
     } else if (ent.entnum && ent.has_cmd_base && ent.s_time &&
                ent.owner_entnum != pengine.player_entnum) {
         // Someone else's rocket: our clock when it appeared plus its flight,
@@ -1867,6 +1921,14 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
     entity e = findradius(ent.origin, 512);
     while (e) {
         entity next = e.chain;
+        // A shot acknowledged before weapon replay has no predicted copy.
+        // Discover its own knock before caching this command, independently
+        // of the projectile's drawing clock or whether its predraw runs.
+        // Forecast through the next command: the native copy can disappear
+        // between client frames, before that command discovers its impact.
+        // A changed native door leg or position resets this forecast.
+        if (e.entnum && e.owner == pengine.player_ent && e.has_fire_clock)
+            Phys_Sim(e, Proj_PhysTime(e, eitime + input_timelength + SERVER_FRAME_DT));
         if (e.entnum && (!e.voided || (e.phys_ended_at && !e.hit_self)) &&
             (e.fpp.index == FPP_ROCKET || e.fpp.index == FPP_INCENDIARY) &&
             e.movetype == MOVETYPE_FLYMISSILE &&

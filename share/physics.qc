@@ -95,6 +95,7 @@ var float phys_sim_dt;
 // Native forward projection rewinds players, but holds doors at the fire
 // command's receipt time throughout the initial projectile catch-up.
 .float phys_door_fire_time;
+.vector s_velocity;        // velocity at the native position or local launch anchor
 void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
                            float bounded = FALSE);
 void DoorPred_RestoreAfterTrace();

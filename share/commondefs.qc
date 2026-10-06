@@ -450,7 +450,7 @@ enum {
 // Private NOSPECS prediction packets and player-only door companions are not
 // recorded; changes to their paired SSQC/CSQC readers do not version demos.
 #define TFL_VER_INFOKEY "tfl_ver"
-#define TFL_VER 2
+#define TFL_VER 3
 
 // Separate from the above, and do not conflate them.  tfl_ver rides serverinfo
 // and answers "how do I interpret this game", for a client or an mvd.  This one
@@ -472,6 +472,7 @@ enum {
 
 #define TFL_VER_SHORTSCOREKEYS 1   // scoreboard stats moved to the short names
 #define TFL_VER_PADGATES       2   // each push volume ends with its team and class
+#define TFL_VER_PROJGROUND     3   // projectile position updates carry grounded state
 
 // v1 name, then the name it replaced.
 #define SBK_TEAM_APPARENT "stn"   // team as others see it; a spy's disguise

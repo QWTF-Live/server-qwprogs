@@ -76,6 +76,8 @@ enumflags {
     FOPP_KNOCKORG,
     FOPP_BLASTDUE,
     FOPP_SRCPLAYER,
+    FOPP_FIRECLOCK,
+    FOPP_GROUND,
 };
 
 // A held or thrown grenade's blast on its holder's own command clock:
@@ -125,6 +127,7 @@ enumflags {
 // projectile's travel, computed the same way on both sides.
 .float fire_cmd_time;
 .float has_cmd_base;    // this projectile carries a per-viewer flight clock base
+.float has_fire_clock;  // the owner's pair dates its forward knock from the fire
 
 // How many commands ahead a correction lands.  It has to clear everything the
 // client has already predicted: it runs about eight commands ahead of what we
@@ -1228,6 +1231,19 @@ float PP_SendEntity(entity to_player, float sendmask) {
             sendflags |= FOPP_BLASTDUE;
         if (self.owner.classname == "player")
             sendflags |= FOPP_SRCPLAYER;
+        // A shot can be acknowledged before weapon replay creates its local
+        // projectile. Its owner still needs to predict the later knock from
+        // the same fire/flight pair AntilagKnock uses, before impact sends a due.
+        if (to_player == self.owner && self.fire_cmd_time &&
+            RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
+            (self.fpp.index == FPP_ROCKET || self.fpp.index == FPP_INCENDIARY))
+            sendflags |= FOPP_FIRECLOCK;
+    }
+
+    float phys_base = self.first_phys_time, cmd_base = Proj_CmdBase(self, to_player);
+    if (sendflags & FOPP_FIRECLOCK) {
+        phys_base = self.s_time;
+        cmd_base = self.fire_cmd_time;
     }
 
     // Outside the INIT block on purpose.  forward_knock is only set at impact,
@@ -1245,11 +1261,15 @@ float PP_SendEntity(entity to_player, float sendmask) {
     if (self.knock_org)
         sendflags |= FOPP_KNOCKORG;
 
+    if (sendflags & FOPP_POS)
+        sendflags |= FOPP_GROUND;
+
     WriteByte(MSG_ENTITY, ENT_PROJECTILE);
-    WriteShort(MSG_ENTITY, sendflags);   // ten flags, long past fitting in a byte
+    WriteShort(MSG_ENTITY, sendflags);   // optional fields no longer fit in a byte
 #else
 void PM_UpdateNudgeSource(entity ent, vector src);
 void PM_ReanchorPredictedNudge(entity sent);
+void PM_ResetProjectileForecast(entity ent);
 #define COMMD(_type, _dest, _field) self.##_dest = Read##_type()
 #define COMMO(_type, _dest, _src) ##_dest = Read##_type()
 #define COMM(_type, _field) COMMD(_type, _field, _field)
@@ -1261,7 +1281,7 @@ void EntUpdate_Projectile(float isnew) {
         COMM(Byte, fpp.index);
         COMM(Short, antilag_ms);
         COMM(Float, created_at);
-        COMM(Float, first_phys_time);
+        COMMO(Float, self.first_phys_time, phys_base);
         COMM(Float, fire_seq);
         COMMD(Entity, owner_entnum, owner);
     }
@@ -1269,6 +1289,8 @@ void EntUpdate_Projectile(float isnew) {
 #ifdef CSQC
     if (sendflags & FOPP_INIT)
         self.src_is_player = (sendflags & FOPP_SRCPLAYER) ? TRUE : FALSE;
+    if (sendflags & FOPP_INIT)
+        self.has_fire_clock = (sendflags & FOPP_FIRECLOCK) != 0;
 #endif
 
     if (sendflags & FOPP_AUX)
@@ -1281,7 +1303,7 @@ void EntUpdate_Projectile(float isnew) {
     // a duration from here, by both sides, so neither ever has to convert a
     // world time with an offset the other cannot see.
     if (sendflags & FOPP_CMDBASE) {
-        COMMO(Float, self.fpp.cmd_base, Proj_CmdBase(self, to_player));
+        COMMO(Float, self.fpp.cmd_base, cmd_base);
 #ifdef CSQC
         self.has_cmd_base = TRUE;
 #endif
@@ -1304,9 +1326,24 @@ void EntUpdate_Projectile(float isnew) {
         COMM(Coord, velocity[2]);
 
         COMM(Float, phys_time);
+        // A grenade can settle on a player the client cannot trace against.
+        // Zero velocity alone would let client gravity pull it through them.
+        // Older recorded updates omit this optional field.
+        if (sendflags & FOPP_GROUND) {
+#ifdef SSQC
+            WriteByte(MSG_ENTITY, (self.flags & FL_ONGROUND) != 0);
+#else
+            self.flags &= ~FL_ONGROUND;
+            if (readbyte())
+                self.flags |= FL_ONGROUND;
+#endif
+        }
 #ifdef CSQC
         self.s_origin = self.origin;
         self.s_time = self.phys_time;
+        self.s_velocity = self.velocity;
+        if (!(sendflags & FOPP_INIT))
+            PM_ResetProjectileForecast(self);
 #endif
     }
 

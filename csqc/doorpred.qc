@@ -50,6 +50,7 @@ const float DP_DIM = 2;      // shared with the move in pmove.qc
 
 void PM_DoorPushSnapshot(entity d);
 void PM_ClearDoorPush();
+void PM_DoorFlightChanged();
 
 void DoorPred_Removed() {
     if (self.dp_slot) {
@@ -57,6 +58,7 @@ void DoorPred_Removed() {
         dp_count--;
         if (!dp_count)
             PM_ClearDoorPush();
+        PM_DoorFlightChanged();
     }
 }
 
@@ -91,6 +93,8 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         setmodelindex(d, d.dn_modelindex);
     if (isnew)
         setorigin(d, d.dn_org);     // solid where the server has it until first drawn
+    if (sf & (DN_STATIC | DN_MOTION))
+        PM_DoorFlightChanged();
 }
 
 void DoorPred_ResetPredicted() {

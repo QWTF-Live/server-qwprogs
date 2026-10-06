@@ -16,6 +16,7 @@
 const float PMW_CUSTOM_HULL = 1;
 const float PMW_FEIGNED = 2, PMW_CANT_MOVE = 4;
 const float PMW_JUMP_HELD = 8;   // the move's own jump debounce (pmove_flags), not the QC's
+const float PMW_CONC = 32, PMW_CONC_CAP = 64, PMW_CLASSIC_CONC = 128;
 string wp_version = "v1.1";
 
 enumflags {
@@ -992,19 +993,33 @@ void TFL_RecvPredictState() {
             move_flags |= PMW_CANT_MOVE;
         if (self.pmove_flags & PMF_JUMP_HELD)
             move_flags |= PMW_JUMP_HELD;
+        if (GETF(tfstate) & TFSTATE_CONC)
+            move_flags |= PMW_CONC;
+        if (GETF(tfstate) & TFSTATE_CONC_CAP)
+            move_flags |= PMW_CONC_CAP;
+        float classic_conc = ((GETF(tfstate) & TFSTATE_CONC) && GETF(conc_state.mag) > 0);
+        if (classic_conc)
+            move_flags |= PMW_CLASSIC_CONC;
         WriteShort(MSG_MULTICAST, move_flags);
         COMM(Byte, movetype);
 #else
         COMM_PM(Short, flags);
         float custom_hull = (pstate_server.pmove.flags & PMW_CUSTOM_HULL) != 0;
         COMM(Byte, movetype);
-        pstate_server.tfstate &= ~(TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
+        pstate_server.tfstate &= ~(TFSTATE_FEIGNED | TFSTATE_CANT_MOVE |
+                                  TFSTATE_CONC | TFSTATE_CONC_CAP);
         if (pstate_server.pmove.flags & PMW_FEIGNED)
             pstate_server.tfstate |= TFSTATE_FEIGNED;
         if (pstate_server.pmove.flags & PMW_CANT_MOVE)
             pstate_server.tfstate |= TFSTATE_CANT_MOVE;
+        if (pstate_server.pmove.flags & PMW_CONC)
+            pstate_server.tfstate |= TFSTATE_CONC;
+        if (pstate_server.pmove.flags & PMW_CONC_CAP)
+            pstate_server.tfstate |= TFSTATE_CONC_CAP;
+        float classic_conc = (pstate_server.pmove.flags & PMW_CLASSIC_CONC) != 0;
         pstate_server.pmove.jump_held = (pstate_server.pmove.flags & PMW_JUMP_HELD) != 0;
-        pstate_server.pmove.flags &= ~(PMW_CUSTOM_HULL | PMW_FEIGNED | PMW_CANT_MOVE | PMW_JUMP_HELD);
+        pstate_server.pmove.flags &= ~(PMW_CUSTOM_HULL | PMW_FEIGNED | PMW_CANT_MOVE |
+                                      PMW_JUMP_HELD | PMW_CONC | PMW_CONC_CAP | PMW_CLASSIC_CONC);
         pstate_server.pmove.mins = VEC_HULL_MIN;
         pstate_server.pmove.maxs = VEC_HULL_MAX;
 #endif
@@ -1017,6 +1032,32 @@ void TFL_RecvPredictState() {
             COMM_PM(Float, maxs[0]);
             COMM_PM(Float, maxs[1]);
             COMM_PM(Float, maxs[2]);
+        }
+        // This state produced the movement seed. Independent dirty deltas can
+        // be lost while a newer origin/velocity arrives: replay then skips an
+        // old conc deadline, or draws from a PRNG unrelated to that deadline.
+        // Keep the complete active state with every seed, including activation
+        // and clearing; the bits fit in the existing movement flags.
+        if (classic_conc) {
+            COMM(Float, conc_state.next);
+            COMM(Byte, conc_state.mag);
+            COMM(Float, conc_state.next_push);
+            COMM(Byte, conc_state.next_flip);
+            COMM(Int, prng_base[PRNG_CONC]);
+        } else {
+#ifdef CSQC
+            pstate_server.conc_state.mag = 0;
+#endif
+            // Aim concussion reads these while constructing the next input.
+            // Reasserting its active bit with a lost expiry/amplitude would
+            // otherwise give it an unrelated local finish time or strength.
+            if (GETF(tfstate) & TFSTATE_CONC) {
+                COMM(Float, conc_amp);
+                COMM(Float, conc_finished);
+            }
+        }
+        if (GETF(tfstate) & TFSTATE_CONC_CAP) {
+            COMM(Float, conc_cap_time);
         }
         // cmd_stamp_clock and the correction are sent above; this one really
         // is movement prediction and stays here.

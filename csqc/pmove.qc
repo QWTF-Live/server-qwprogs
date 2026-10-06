@@ -13,8 +13,10 @@ const static float PM_NUDGES = 8;
 
 static struct PMS_Data {
     vector org, vel;
+    float flags, pmove_flags;
     float seq, server_seq;
     float interp_t;
+    float waterjump_time;
     // Per nudge slot, the command its push landed on in the lineage that
     // produced this state -- so a replay resumed from it does not land the
     // push again.  Part of the state rather than a global: a replay that
@@ -43,6 +45,7 @@ static struct {
 
     float seq, server_seq;
     float interp_t;
+    float waterjump_time;
     float last_nudge;
     float nudge_fired[PM_NUDGES];   // the running copy of the state's
     float ride_ent, riding;         // and of its ride
@@ -424,10 +427,13 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     entity ent = pm.ent;
     pmsd->org = ent.origin;
     pmsd->vel = ent.velocity;
+    pmsd->flags = ent.flags;
+    pmsd->pmove_flags = ent.pmove_flags;
 
     pmsd->seq = pm.seq;
     pmsd->server_seq = pm.server_seq;
     pmsd->interp_t = pm.interp_t;
+    pmsd->waterjump_time = pm.waterjump_time;
     for (float i = 0; i < PM_NUDGES; i++)
         pmsd->nudge_fired[i] = pm.nudge_fired[i];
     pmsd->ride_ent = pm.ride_ent;
@@ -449,11 +455,13 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     entity ent = pm.ent;
     ent.origin = pmsd->org;
     ent.velocity = pmsd->vel;
-    ent.pmove_flags = 0;  // Not clear there's anything to save/restore here.
+    ent.flags = pmsd->flags;
+    ent.pmove_flags = pmsd->pmove_flags;
 
     pm.seq = pmsd->seq;
     pm.server_seq = pmsd->server_seq;
     pm.interp_t = pmsd->interp_t;
+    pm.waterjump_time = pmsd->waterjump_time;
     for (float i = 0; i < PM_NUDGES; i++)
         pm.nudge_fired[i] = pmsd->nudge_fired[i];
     pm.ride_ent = pmsd->ride_ent;
@@ -1602,11 +1610,63 @@ static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, fl
     }
 }
 
+// movevars_t as the engine's client fills it: the stats the server publishes
+// and the pm_* serverinfo keys, the same cvars the server reads for its own
+// copy (PMQC_ServerVars).  Once a frame, from main.qc.
+void PMQC_ClientVars() {
+    pmqc_vars.gravity = getstatf(STAT_MOVEVARS_GRAVITY);
+    pmqc_vars.stopspeed = getstatf(STAT_MOVEVARS_STOPSPEED);
+    pmqc_vars.spectatormaxspeed = getstatf(STAT_MOVEVARS_SPECTATORMAXSPEED);
+    pmqc_vars.accelerate = getstatf(STAT_MOVEVARS_ACCELERATE);
+    pmqc_vars.airaccelerate = getstatf(STAT_MOVEVARS_AIRACCELERATE);
+    pmqc_vars.wateraccelerate = getstatf(STAT_MOVEVARS_WATERACCELERATE);
+    pmqc_vars.friction = getstatf(STAT_MOVEVARS_FRICTION);
+    pmqc_vars.waterfriction = getstatf(STAT_MOVEVARS_WATERFRICTION);
+    float step = getstatf(STAT_MOVEVARS_STEPHEIGHT);
+    pmqc_vars.stepheight = step ? step : 18;
+    pmqc_vars.bunnyspeedcap = serverkeyfloat("pm_bunnyspeedcap", 0);
+    pmqc_vars.ktjump = serverkeyfloat("pm_ktjump", 0);
+    pmqc_vars.slidefix = serverkeyfloat("pm_slidefix", 0) != 0;
+    pmqc_vars.airstep = serverkeyfloat("pm_airstep", 0) != 0;
+    pmqc_vars.pground = serverkeyfloat("pm_pground", 0) != 0;
+    pmqc_vars.stepdown = serverkeyfloat("pm_stepdown", 0) != 0;
+    pmqc_vars.walljump = serverkeyfloat("pm_walljump", 0);
+    pmqc_vars.slidyslopes = serverkeyfloat("pm_slidyslopes", 0) != 0;
+    pmqc_vars.autobunny = serverkeyfloat("pm_autobunny", 0) != 0;
+    pmqc_vars.bunnyfriction = serverkeyfloat("pm_bunnyfriction", 0) != 0;
+    string v = serverkey("pm_watersinkspeed");
+    pmqc_vars.watersinkspeed = v != "" ? stof(v) : 60;
+    v = serverkey("pm_flyfriction");
+    pmqc_vars.flyfriction = v != "" ? stof(v) : 4;
+    v = serverkey("pm_edgefriction");
+    pmqc_vars.edgefriction = v != "" ? stof(v) : 2;
+    pmqc_vars.qwedgebox = v == "";
+}
+
+// One command, or one half of one, through the QuakeC move the server runs
+// for us (share/playermove.qc).  The doors are still clipped after it by
+// DoorPred_Clip at this command's time, so the move must not meet their
+// drawn copies itself: their dimension is left out of what it hits.
+static void PM_RunQCMove(entity ent, float msec, float dead) {
+    // What the server takes from the player: its maxspeed, its gravity
+    // multiplier (undefined when the world has none, and then unused).
+    pmqc_vars.maxspeed = getstatf(STAT_MOVEVARS_MAXSPEED);
+    pmqc_vars.entgravity = pmqc_vars.gravity ? getstatf(STAT_MOVEVARS_ENTGRAVITY) : 1;
+    float dh = ent.dimension_hit;
+    ent.dimension_hit = dh - (dh & DP_DIM);
+    PMQC_Begin(ent, PMQC_TypeFor(ent, dead), pm.waterjump_time);
+    PMQC_RunCommand(msec, PMQC_CmdAngles(input_angles), input_movevalues, input_buttons);
+    PMQC_Finish(ent);
+    ent.dimension_hit = dh;
+    pm.waterjump_time = pmqc.waterjumptime;
+}
+
 static void RunPlayerPhysics() {
     entity ent = pm.ent;
 
     pm.last_vel_z = ent.velocity_z;
-    runstandardplayerphysics(ent);
+    // The builtin's own rounding of the command length to whole milliseconds.
+    PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), FALSE);
 }
 
 // Server has us at MOVETYPE_NONE -- between pug rounds, and anywhere else it
@@ -1631,10 +1691,11 @@ static void RunDeadMovement(float endframe) {
 
     ent.movetype = MOVETYPE_TOSS;
     ent.solid = SOLID_NOT;
+    pm.waterjump_time = 0;
     input_buttons = 0;
     input_movevalues = '0 0 0';
     while (pm.seq <= endframe) {
-        runstandardplayerphysics(ent);
+        PM_RunQCMove(ent, floor(input_timelength * 1000 + 0.5), TRUE);
         pm.seq++;
     }
 
@@ -1696,7 +1757,6 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
             pm.seq == pstate_server.pmove.cmd_clock_fix_seq)
             step += pstate_server.pmove.cmd_clock_fix;
 
-        pm.ent.pmove_flags &= ~PMF_JUMP_HELD;  // Auto-bunny.
         // We have to apply this on the leading edge since INPUT_FRAME
         // modifications do not occur until the frame is finalized.
         if (pm.seq == clientcommandframe)
@@ -2453,6 +2513,7 @@ void PM_ServerUpdate() {
     pm.server_seq = servercommandframe;
     pm.seq = pm.server_seq + 1;  // server state includes move
     pm.interp_t = pstate_server.server_time;
+    pm.waterjump_time = pstate_server.pmove.waterjump_time;
 
     if (servercommandframe < rj_trace_until_seq)
         rj_trace("C: sv scf=%.0f svt=%.3f org=%v vel=%v\n",
@@ -2474,6 +2535,8 @@ void PM_ServerUpdate() {
 #endif
     pm.ent.origin = pstate_server.pmove.origin;
     pm.ent.velocity = pstate_server.pmove.velocity;
+    pm.ent.flags = pstate_server.pmove.flags;
+    pm.ent.pmove_flags = pstate_server.pmove.jump_held ? PMF_JUMP_HELD : 0;
     // The server's state carries none of our predicted pushes; every replay
     // from here lands them afresh.
     for (float i = 0; i < PM_NUDGES; i++)

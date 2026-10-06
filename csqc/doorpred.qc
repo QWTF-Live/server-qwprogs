@@ -45,7 +45,7 @@ static const float DP_EPS = 0.03125;    // DIST_EPSILON: how far short of a plan
 // The dimension the doors are solid in.  Every entity hits all of them by
 // default (255); the clip's slide takes this one out of what it hits.  1 is
 // what the engine's networked entities count as, so not that.
-static const float DP_DIM = 2;
+const float DP_DIM = 2;      // shared with the move in pmove.qc
 
 void DoorPred_Removed() {
     if (self.dp_slot) {

@@ -380,6 +380,9 @@ float (string raw, string arg1, string arg2, string arg3) ParseCmds = {
             FO_DebugDropOn(self, arg2 == "gren" ? "gren" : "rocket",
                            arg3 ? bound(0.05, stof(arg3), 2) : 0.2);
             return TRUE;
+        case "pmqc_status":
+            PMQC_Status(self);
+            return TRUE;
         case "pmove_status":
             // What each client advertises in fo_wpp_status: movement
             // prediction and the two knock kinds it predicts.  And whether it

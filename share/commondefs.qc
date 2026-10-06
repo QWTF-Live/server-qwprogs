@@ -444,6 +444,8 @@ enum {
 // Bump TFL_VER for any change that alters what a reader has to do, and add a
 // TFL_VER_* naming the version it landed in, so the comparison reads as what
 // it is.  Never renumber one that has shipped.
+// Private NOSPECS prediction packets and player-only door companions are not
+// recorded; changes to their paired SSQC/CSQC readers do not version demos.
 #define TFL_VER_INFOKEY "tfl_ver"
 #define TFL_VER 2
 

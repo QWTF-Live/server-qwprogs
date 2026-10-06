@@ -61,6 +61,9 @@ void DoorNet_Changed();            // doorpred.qc
 void DoorNet_LegStart();
 void DoorNet_Frame();
 void (entity p) Sentry_CheckAimStat;   // sentry.qc
+void PMQC_ServerVars();                 // playermove.qc
+void PMQC_Status(entity to);
+void PMQC_PacketEnd(entity pl);
 float SpawnProtectedFrom(entity targ, entity inflictor, entity attacker);   // combat.qc
 void SpawnProtect_End(entity p);
 void SpawnProtect_Pulse();

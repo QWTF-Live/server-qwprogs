@@ -509,6 +509,7 @@ void AddToBodyQueue(entity ent) {
 void () StartFrame = {
     SpawnProtect_Pulse();
     DoorNet_Frame();
+    PMQC_ServerVars();
     stat_nofire = no_fire_mode || cease_fire;
 
     teamplay = cvar("teamplay");

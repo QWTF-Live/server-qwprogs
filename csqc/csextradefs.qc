@@ -889,6 +889,19 @@ struct GameState {
 GameState game_state, prev_game_state;
 
 float team_no, team_no_attack;
+// Engine field and constants the generated csdefs.qc lacks: the contents a
+// trace from this entity hits (share/playermove.qc sets it for the move), as
+// share/fteextensions.qc declares them for the server.
+.int hitcontentsmaski;
+const int CONTENTBIT_SOLID = 0x00000001i;
+const int CONTENTBIT_PLAYERCLIP = 0x00010000i;
+const int CONTENTBIT_BODY = 0x02000000i;
+// Mod fields on the replay body for what the move leaves there, named as the
+// server's engine fields are so share/playermove.qc writes one name.
+.float waterlevel, watertype;
+// The fork's field the server's movement is blocked by (ssqc/qw.qc); unset on
+// the replay body, whose dimension_hit then stands, as the move reads it.
+.float dimension_move;
 float crosshair_team_no;
 float painfinished;
 float jump_counter;

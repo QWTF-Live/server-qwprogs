@@ -7,6 +7,8 @@ New commands
 * `fo_reloadalpha x` alpha of viewmodel when reloading, 0 for invisible
 * `fo_team_color_crosshair` change crosshair to team colour
 * `cmd updateserver` tell server to pull latest progs and maps
+* `localinfo pmove_qc 1` player movement physics on the server: `1` the QuakeC port of the engine's move for players predicting movement (what their client replays, so the two agree to the bit), `0` the engine's move for everyone, `2` both, the engine's as the truth and the QuakeC one measured against it per command. Needs `sv_bigcoords 1` (production), or the engine's move stays
+* `cmd pmqc_status` the per-player tallies of mode `2`: commands, mismatches, worst position and velocity difference
 * `cmd pmove_status` lists every client with the movement prediction and knock prediction (self, other) their client advertises, and whether it is predicting doors
 * `pm_doors -1` with movement prediction on, collide with and draw doors from their schedule: each command meets a door where it is at that command's time, and a door you open starts on your own touch. `0` uses the engine's copy of the door
 * `pm_doorsdebug 0` `1` prints door clips, predicted starts and the prediction's error near a door; `2` adds each moving door's drawn position every frame

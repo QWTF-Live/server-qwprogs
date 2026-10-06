@@ -2892,6 +2892,15 @@ static void CmdClock_Update() {
 }
 
 void () PlayerPreThink = {
+    // With SV_RunClientCommand defined the engine calls this from its hook
+    // path, which does not write the command's sequence and stamp onto the
+    // entity as SV_RunCmd did (the fork's engine does; an unpatched one does
+    // not), and runs it for engine spectators too, which SV_RunCmd never did.
+    self.cmd_sequence = input_sequence;
+    self.cmd_servertime = input_servertime;
+    if (self.is_spectator)
+        return;
+
     PMD_BeginCommand(self);
     CmdClock_Update();
     self.pp_vel_pre = self.velocity;   // for the pusher-stop detector
@@ -3460,6 +3469,7 @@ void PlayerGren_Apply();
 void PlayerGren_Blast();
 
 void () PlayerPostThink = {
+    PMQC_PacketEnd(self);   // the packet's commands have run
     Sentry_CheckAimStat(self);
     // Run the weapon, think and predict-state path on the command clock, so
     // every schedule set here and every comparison against it uses the clock

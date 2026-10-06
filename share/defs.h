@@ -1462,6 +1462,19 @@ enum {
 #define STAT_SENTRY_GUN         42
 #define STAT_SENTRY_ENEMY       43
 
+// Existing FTE prediction movement stats (PEXT2_PREDINFO), not mod stats.
+#define STAT_MOVEVARS_FRICTION        238
+#define STAT_MOVEVARS_WATERFRICTION   239
+#define STAT_MOVEVARS_GRAVITY         242
+#define STAT_MOVEVARS_STOPSPEED       243
+#define STAT_MOVEVARS_MAXSPEED        244
+#define STAT_MOVEVARS_SPECTATORMAXSPEED 245
+#define STAT_MOVEVARS_ACCELERATE      246
+#define STAT_MOVEVARS_AIRACCELERATE   247
+#define STAT_MOVEVARS_WATERACCELERATE 248
+#define STAT_MOVEVARS_ENTGRAVITY      249
+#define STAT_MOVEVARS_STEPHEIGHT      253
+
 // Dimensions
 #define DMN_FLASH 1 // when flashed, we set dimension see to this
 // all bits between 1 and 255 are reserved for flash

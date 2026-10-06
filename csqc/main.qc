@@ -234,6 +234,7 @@ float PM_SpecView();
 void WP_PreviewSentry();
 void WP_DrawSentryRange();
 void WP_DrawSentryLaser();
+void PMQC_ClientVars();
 
 DEFCVAR_FLOAT(fov, 90);
 
@@ -1192,6 +1193,7 @@ void _Sync_ServerCommandFrame() {
     game_state.spawn_gen = getstatf(STAT_SPAWN_GEN);
 
     game_state.is_ceasefire = serverkeyfloat("pausestate");
+    PMQC_ClientVars();   // the movement variables, once a frame
 
     // Which names the scoreboard stats are published under here.  A demo
     // recorded before the rename reports no tfl_ver at all and carries the

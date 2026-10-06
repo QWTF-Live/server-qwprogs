@@ -12,6 +12,8 @@
 // blast from being scheduled twice.
 .float fire_seq;
 
+// This bit is outside the native floor/jump/fluid mask on the wire.
+const float PMW_JUMP_HELD = 8;   // the move's own jump debounce (pmove_flags), not the QC's
 string wp_version = "v1.1";
 
 enumflags {
@@ -316,6 +318,9 @@ struct predict_tf_state {
         int enabled;
         vector origin;
         vector velocity;
+        int flags;          // the FL_* bits PreThink and the move read
+        float jump_held;    // the move's debounce, PMF_JUMP_HELD
+        float waterjump_time;
         // The client's wire timestamp of the command that produced this
         // state, as the server saw it (engine field cmd_servertime).  Stamps
         // are chained by msec, so the client rebuilds the server's stamp for
@@ -871,9 +876,26 @@ void TFL_RecvPredictState() {
         COMM_PM(Coord, origin[0]);
         COMM_PM(Coord, origin[1]);
         COMM_PM(Coord, origin[2]);
-        COMM_PM(Short, velocity[0]);
-        COMM_PM(Short, velocity[1]);
-        COMM_PM(Short, velocity[2]);
+        // A truncated falling speed can move a landing across a command half,
+        // changing PreThink jump eligibility and its shared random draws.
+        COMM_PM(Float, velocity[0]);
+        COMM_PM(Float, velocity[1]);
+        COMM_PM(Float, velocity[2]);
+#ifdef SSQC
+        float move_flags = self.flags &
+            (FL_ONGROUND | FL_JUMPRELEASED | FL_WATERJUMP | FL_INWATER);
+        if (self.pmove_flags & PMF_JUMP_HELD)
+            move_flags |= PMW_JUMP_HELD;
+        WriteShort(MSG_MULTICAST, move_flags);
+        // PM clears the timer before a falling/grounded player's next move:
+        // send that effective state rather than the stale timer field.
+        WriteFloat(MSG_MULTICAST, (self.velocity.z < 0 || (self.flags & FL_ONGROUND)) ? 0 : self.teleport_time);
+#else
+        COMM_PM(Short, flags);
+        pstate_server.pmove.jump_held = (pstate_server.pmove.flags & PMW_JUMP_HELD) != 0;
+        pstate_server.pmove.flags &= ~PMW_JUMP_HELD;
+        COMM_PM(Float, waterjump_time);
+#endif
         // cmd_stamp_clock and the correction are sent above; this one really
         // is movement prediction and stays here.
         COMM_PM(Float, cmd_clock_skew);

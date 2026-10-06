@@ -19,6 +19,7 @@ qw.qc
 debug.qc
 time.qc
 ../share/physics.qc
+../share/playermove.qc
 ../share/weapons.qc
 ../share/prediction.qc
 ../share/doorpred.qc
@@ -90,4 +91,5 @@ rotate.qc
 fo_logic.qc
 fo_math.qc
 fo_misc_info.qc
+playermove.qc
 #endlist

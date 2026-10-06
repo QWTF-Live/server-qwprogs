@@ -4,8 +4,6 @@
  * shared code.  We'll refactor this on both sides to be cleaner incrementally,
  * but it gets us started.
  */
-.float waterlevel;
-
 .float ammo_shells;
 .float ammo_nails;
 .float ammo_rockets;

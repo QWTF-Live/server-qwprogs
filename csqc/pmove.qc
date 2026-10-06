@@ -2191,18 +2191,35 @@ static void RunFrozenMovement(float endframe) {
             break;
         PM_RecordViewBase();
         float step = PM_CommandStep();
+        float world_time = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
         // Alive feigned PreThink still runs with MOVETYPE_NONE. Death keeps
         // the feign bit, but PlayerDeathThink returns before the water action
         // once the dying animation is over.
         if ((pstate_pred.tfstate & TFSTATE_FEIGNED) &&
             pstate_server.pmove.deadflag < DEAD_DEAD) {
             Feign_WaterMove(ent, &pm.waterlevel, &pm.watertype);
-            float world_time = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
             if (world_time < pstate_server.pmove.pausetime ||
                 game_state.is_ceasefire || getstatf(STAT_PAUSED))
                 ent.velocity = '0 0 0';
         }
-        pm.waterlevel = PM_GetWaterLevel(ent.origin, &pm.watertype);
+        // The server runs the move for a MOVETYPE_NONE player too: no
+        // physics, but it categorises the position -- the ground, which a
+        // door moving away takes with it, and the fluid -- and touches the
+        // triggers there.  The same halves and door poses as the living move.
+        float held_movetype = ent.movetype;
+        ent.movetype = MOVETYPE_NONE;
+        dp_debug_seq = 0;
+        if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
+            dp_debug_seq = pm.seq;
+            dp_debug_last = pm.seq;
+        }
+        DoorPred_BeginCommand();
+        float duration = input_timelength;
+        RunPlayerPhysicsStep(floor(duration * 1000 + 0.5), world_time, '0 0 0');
+        input_timelength = duration;   // the halves set it; the journal reads the command's
+        ent.movetype = held_movetype;
+        pm.waterlevel = ent.waterlevel;
+        pm.watertype = ent.watertype;
         // NONE skips physics, but native PostThink still updates living
         // concussion state and drains launches after the move. A launch's
         // velocity survives until the next command's PreThink water action.

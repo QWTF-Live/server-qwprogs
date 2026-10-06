@@ -990,6 +990,25 @@ static void PMQC_PlayerMove() {
     }
 }
 
+#ifdef SSQC
+float pmqc_maxvelocity;   // sv_maxvelocity, read once a frame (PMQC_ServerVars)
+#endif
+
+// WPhys_CheckVelocity bounds velocity before PreThink, once per command --
+// radially; its axial bound belongs to sv_nqplayerphysics, which disables
+// the command path this runs under.  Restoring a death ghost happens after
+// that check on the real body.
+void PMQC_LimitVelocity(entity ent, float maxvelocity) {
+    float speed = vlen(ent.velocity);
+    if (speed > maxvelocity) {
+        // Native VectorScale re-evaluates Length after each component
+        // write. Keep its result when the source and destination alias.
+        ent.velocity.x *= maxvelocity / speed;
+        ent.velocity.y *= maxvelocity / vlen(ent.velocity);
+        ent.velocity.z *= maxvelocity / vlen(ent.velocity);
+    }
+}
+
 // ---- the entity boundary -------------------------------------------------
 
 // SV_PMTypeForClient.  `dead` is health <= 0: the server reads it off the

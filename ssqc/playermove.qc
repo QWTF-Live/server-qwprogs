@@ -62,6 +62,7 @@ void PMQC_ServerVars() {
     string edge = cvar_string("pm_edgefriction");
     pmqc_vars.edgefriction = edge != "" ? cvar("pm_edgefriction") : 2;
     pmqc_vars.qwedgebox = edge == "";
+    pmqc_maxvelocity = cvar("sv_maxvelocity");
     pmqc_minpitch = cvar_string("sv_minpitch") != "" ? cvar("sv_minpitch") : -70;
     pmqc_maxpitch = cvar_string("sv_maxpitch") != "" ? cvar("sv_maxpitch") : 80;
     pmqc_mode = CF_GetSetting("pmqc", "pmove_qc", "1");

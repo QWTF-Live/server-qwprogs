@@ -344,6 +344,7 @@ struct predict_tf_state {
         float waterjump_time;
         float deadflag;     // corpse slowing starts after the dying animation
         float pausetime;    // world-clock PreThink velocity reset expiry
+        float maxvelocity;  // engine velocity limit before PreThink
         float waterlevel, watertype;  // retained by native physics for PreThink
         // The client's wire timestamp of the command that produced this
         // state, as the server saw it (engine field cmd_servertime).  Stamps
@@ -655,12 +656,14 @@ static float Prediction_ChangedMask(entity player, entity src) {
         // the comparison is against the viewer too.
         vector g = PMState_Gravity(player);
         float wj = PMState_Waterjump(player);
+        float maxvel = pmqc_maxvelocity;
         if (player.predict_state.pmove.gravitydir != g ||
             player.predict_state.pmove.waterjump_time != wj ||
             player.predict_state.pmove.waterlevel != player.waterlevel ||
             player.predict_state.pmove.watertype != player.watertype ||
             player.predict_state.pmove.deadflag != player.deadflag ||
-            player.predict_state.pmove.pausetime != player.pausetime) {
+            player.predict_state.pmove.pausetime != player.pausetime ||
+            player.predict_state.pmove.maxvelocity != maxvel) {
             mask |= FOWP_PMSTATE;
             // Keep the revision exactly representable by its wire float.
             player.pred_pmstate_id += 1;
@@ -673,6 +676,7 @@ static float Prediction_ChangedMask(entity player, entity src) {
             player.predict_state.pmove.watertype = player.watertype;
             player.predict_state.pmove.deadflag = player.deadflag;
             player.predict_state.pmove.pausetime = player.pausetime;
+            player.predict_state.pmove.maxvelocity = maxvel;
         }
     }
 
@@ -1075,7 +1079,10 @@ void TFL_RecvPredictState() {
         COMM_PM(Char, watertype);
         COMM_PM(Byte, deadflag);
         COMM_PM(Float, pausetime);
-#ifdef CSQC
+#ifdef SSQC
+        WriteFloat(MSG_MULTICAST, self.predict_state.pmove.maxvelocity);
+#else
+        COMM_PM(Float, maxvelocity);
         sendevent("PredictMoveState", "ff", move_revision, (float)pstate_server.seq);
 #endif
     }

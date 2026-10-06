@@ -3423,6 +3423,7 @@ static void Ghost_RunCommand() {
     float held_move = self.dimension_move;
     self.dimension_move = 0;
 
+    PMQC_LimitVelocity(self, pmqc_maxvelocity);
     runstandardplayerphysics(self);
 
     rj_trace("S: ghost seq=%.0f acked=%.3f death=%.3f t=%.3f clk=%.4f",

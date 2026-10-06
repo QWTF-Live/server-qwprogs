@@ -14,6 +14,7 @@ const static float PM_NUDGES = 8;
 static struct PMS_Data {
     vector org, vel, gravitydir, mins, maxs;
     float flags, pmove_flags;
+    float maxvelocity;
     float seq, server_seq;
     float interp_t;
     // Concussion advances with this movement lineage, including cached and
@@ -58,6 +59,7 @@ static struct {
     float waterjump_time;
     float waterlevel, watertype;
     float feign_tfstate;
+    float maxvelocity;
     float last_nudge;
     float nudge_fired[PM_NUDGES];   // the running copy of the state's
     float ride_ent, riding;         // and of its ride
@@ -420,6 +422,8 @@ PM_History* PMH_Get(float seq) {
 }
 
 void PM_Init() {
+    // The engine's default until the first movement-state block arrives.
+    pstate_server.pmove.maxvelocity = 10000;
     pm.ent = spawn();
     pm.ent.solid = SOLID_NOT;
     setsize(pm.ent, '-16 -16 -24', '16 16 32');
@@ -441,6 +445,7 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     pmsd->maxs = ent.maxs;
     pmsd->flags = ent.flags;
     pmsd->pmove_flags = ent.pmove_flags;
+    pmsd->maxvelocity = pm.maxvelocity;
 
     pmsd->seq = pm.seq;
     pmsd->server_seq = pm.server_seq;
@@ -496,6 +501,7 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     pm.conc_tfstate = pmsd->conc_tfstate;
     pm.conc_cap_time = pmsd->conc_cap_time;
     pm.waterjump_time = pmsd->waterjump_time;
+    pm.maxvelocity = pmsd->maxvelocity;
     pm.waterlevel = pmsd->waterlevel;
     pm.watertype = pmsd->watertype;
     pm.feign_tfstate = pmsd->feign_tfstate;
@@ -2123,11 +2129,17 @@ static void PM_RunQCMove(entity ent, float msec, float dead) {
     pm.waterjump_time = pmqc.waterjumptime;
 }
 
+// WPhys_CheckVelocity runs before the server's PreThink, once for the whole
+// command. A late launch can exceed this limit until the next command starts.
+static void PM_LimitVelocity() {
+    PMQC_LimitVelocity(pm.ent, pm.maxvelocity);
+}
+
 // PlayerPreThink's movement-side work, once per command as the server runs
 // it -- the engine's hook calls PreThink once and leaves the halving of a
-// long command to the move.  Its clock is world time; PostThink alone uses
+// long command to the move. Its clock is world time; PostThink alone uses
 // the command clock.
-static void RunPlayerPreThink(float paused, float door_t) {
+static void RunPlayerPreThink(float paused, float world_time) {
     entity ent = pm.ent;
     if (pstate_pred.tfstate & TFSTATE_FEIGNED) {
         Feign_WaterMove(ent, &pm.waterlevel, &pm.watertype);
@@ -2145,7 +2157,7 @@ static void RunPlayerPreThink(float paused, float door_t) {
             } else if ((ent.flags & FL_ONGROUND) && (ent.flags & FL_JUMPRELEASED)) {
                 ent.flags &= ~FL_JUMPRELEASED;
                 NB_ConcCapAction(ent, pstate_pred.playerclass,
-                                 &pstate_pred.tfstate, door_t,
+                                 &pstate_pred.tfstate, world_time,
                                  &pstate_pred.conc_cap_time, kLand);
                 if ((pstate_pred.tfstate & TFSTATE_CONC) && pstate_pred.conc_state.mag)
                     Conc_Jump(&pstate_pred.conc_state, ent);
@@ -2197,6 +2209,7 @@ static void RunPlayerPhysicsStep(float msec, float door_t, vector ride_shift) {
 static void RunPlayerPhysics(float command_step = 0, vector ride_shift = '0 0 0') {
     entity ent = pm.ent;
 
+    PM_LimitVelocity();
     pm.last_vel_z = ent.velocity_z;
     // PreThink uses world time, before PostThink warps onto the command clock;
     // it runs once per command, whatever halves the move is cut into.
@@ -2254,6 +2267,7 @@ static void RunFrozenMovement(float endframe) {
         PM_RecordViewBase();
         float step = PM_CommandStep();
         float world_time = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
+        PM_LimitVelocity();
         // Alive feigned PreThink still runs with MOVETYPE_NONE. Death keeps
         // the feign bit, but PlayerDeathThink returns before the water action
         // once the dying animation is over.
@@ -2353,6 +2367,7 @@ static void RunDeadMovement(float endframe) {
         // A lethal crush is announced for the new death generation too.
         if (pm.seq != clientcommandframe)
             PM_ApplyDoorPush(ent, pm.seq);
+        PM_LimitVelocity();
         // Fetch the recorded duration while suppressing movement and jump
         // input, as the server does for the dead player.
         input_buttons = 0;
@@ -3254,6 +3269,7 @@ void PM_ServerUpdate() {
     pm.conc_tfstate = pstate_server.tfstate & (TFSTATE_CONC | TFSTATE_CONC_CAP);
     pm.conc_cap_time = pstate_server.conc_cap_time;
     pm.waterjump_time = pstate_server.pmove.waterjump_time;
+    pm.maxvelocity = pstate_server.pmove.maxvelocity;
     pm.waterlevel = pstate_server.pmove.waterlevel;
     pm.watertype = pstate_server.pmove.watertype;
     pm.feign_tfstate = pstate_server.tfstate & (TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);

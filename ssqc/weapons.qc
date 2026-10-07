@@ -1340,6 +1340,11 @@ static void Knock_CatchUp(entity targ, vector knock, float back, float mine) {
         return;
     if (targ.movetype != MOVETYPE_WALK)
         return;   // dead, gibbed, spectating: not a trajectory anyone predicted
+    // PreThink clears velocity during a movement pause, so the replay has
+    // no missed travel to make up. PostThink's time is the command clock;
+    // the pause gate, like PreThink, uses the world clock.
+    if (RealTime() < targ.pausetime || cease_fire == 1)
+        return;
 
     // A few commands, no more.  Past that the two sides are not late with
     // respect to each other, they disagree about when the push was due, and

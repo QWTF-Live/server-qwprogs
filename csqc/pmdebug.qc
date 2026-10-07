@@ -310,7 +310,8 @@ void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float o
             fabs(vel_d - before->sv_dvel) > CVARF(fopmd_velstep))
             onset = TRUE;
     }
-    bad = bad || onset;
+    if (onset)
+        bad = TRUE;
 
     e->matched = TRUE;
     e->bad = bad;

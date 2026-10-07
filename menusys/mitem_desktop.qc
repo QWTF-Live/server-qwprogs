@@ -393,7 +393,7 @@ csqconly float(mitem_desktop desktop, float evtype, float scanx, float chary, fl
 		result = result & 1;
 		break;
 	case IE_MOUSEDELTA:
-		result = !ui.mgrabs || !(ui.mgrabs.item_flags & IF_NOCURSOR);
+		result = (!ui.mgrabs || !(ui.mgrabs.item_flags & IF_NOCURSOR));
 		if (result)
 		{
 			queryscreensize();
@@ -404,7 +404,7 @@ csqconly float(mitem_desktop desktop, float evtype, float scanx, float chary, fl
 	case IE_MOUSEABS:
 		ui.mousepos[0] = scanx;
 		ui.mousepos[1] = chary;
-		result = !ui.mgrabs || !(ui.mgrabs.item_flags & IF_NOCURSOR);
+		result = (!ui.mgrabs || !(ui.mgrabs.item_flags & IF_NOCURSOR));
 		break;
 	}
 	return result;

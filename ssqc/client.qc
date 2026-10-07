@@ -380,8 +380,8 @@ void () DecodeLevelParms = {
         quadmode = CF_GetSetting("quadmode", "quadmode", "off");
         duelmode = CF_GetSetting("duelmode", "duelmode", "off");
 
-        disable_voting = clanbattle || quadmode;
-        org_game = clanbattle || quadmode;
+        disable_voting = (clanbattle || quadmode);
+        org_game = (clanbattle || quadmode);
 
         rounds = CF_GetSetting("rounds","rounds","on");
         if (!rounds)

@@ -372,8 +372,8 @@ void () worldspawn = {
     //
     // Read from localinfo rather than the quadmode/pugmode globals: those are
     // not set until the first client connects, and this runs at worldspawn.
-    login_required = CF_GetSetting("quadmode", "quadmode", "off") ||
-                     CF_GetSetting("pug", "pug", "off");
+    login_required = (CF_GetSetting("quadmode", "quadmode", "off") ||
+                      CF_GetSetting("pug", "pug", "off"));
     login_allow_nonce = CF_GetSetting("lgn", "login_nonce", "1");
     login_salt = CF_GetSettingRaw("lgs", "login_salt", "sodium");
 
@@ -510,7 +510,7 @@ void () StartFrame = {
     SpawnProtect_Pulse();
     DoorNet_Frame();
     PMQC_ServerVars();
-    stat_nofire = no_fire_mode || cease_fire;
+    stat_nofire = (no_fire_mode || cease_fire);
 
     teamplay = cvar("teamplay");
     timelimit = cvar("timelimit") * 60;
@@ -664,4 +664,3 @@ float ConsoleCmd(string cmd) {
     }
     return 0;
 }
-

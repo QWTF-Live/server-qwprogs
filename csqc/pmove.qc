@@ -2321,10 +2321,12 @@ static void RunFrozenMovement(float endframe) {
         // NONE skips physics, but native PostThink still updates living
         // concussion state and drains launches after the move. Preserve their
         // velocity until a following command's PreThink action changes it.
+        // A clock correction can leave a tick due before command start;
+        // Native still runs it at command end.
         if (pm.seq != clientcommandframe) {
             if (game_state.is_alive && (pstate_pred.tfstate & TFSTATE_CONC))
                 Conc_Update(&pstate_pred.conc_state, ent,
-                            pm.interp_t + step, pm.interp_t);
+                            pm.interp_t + step);
         }
         PM_CheckMissileHits(ent, ent.origin, pm.interp_t, pm.interp_t + step);
         if (pm.seq != clientcommandframe) {
@@ -2557,9 +2559,10 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
 
         // Alive PostThink updates concussion before dash and the knock drain.
         // A stumble transforms horizontal velocity, so these cannot commute.
+        // As in Native, consume a due tick even if command start is past it.
         if (pm.seq != clientcommandframe && (pstate_pred.tfstate & TFSTATE_CONC))
             Conc_Update(&pstate_pred.conc_state, ent,
-                        pm.interp_t + step, pm.interp_t);
+                        pm.interp_t + step);
 
         float feign_stop = (pstate_pred.tfstate & TFSTATE_FEIGNED) &&
                           (pstate_pred.tfstate & TFSTATE_CANT_MOVE) &&

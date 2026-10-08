@@ -17,6 +17,7 @@ const float PMW_CUSTOM_HULL = 1;
 const float PMW_FEIGNED = 2, PMW_CANT_MOVE = 4;
 const float PMW_JUMP_HELD = 8;   // the move's own jump debounce (pmove_flags), not the QC's
 const float PMW_CONC = 32, PMW_CONC_CAP = 64, PMW_CLASSIC_CONC = 128;
+const float PMW_CLAMP_PITCH = 256;
 string wp_version = "v1.1";
 
 enumflags {
@@ -261,6 +262,10 @@ enumflags {
     // Fire armour, for a direct incendiary hit: TF_TD_FIRE, halved by
     // AT_SAVEFIRE.  Pyros spawn with it, so it is not a pickup case.
     PF_SAVE_FIRE,
+    // Whether native post-move aim is pitch-limited. The movement state carries
+    // effective gravity, which cannot distinguish an explicit direction from
+    // the unset direction used by SV_RunCmd's pitch gate.
+    PF_CLAMP_PITCH,
 };
 
 static float MAX_FILTER_ENTS = 4;
@@ -648,6 +653,11 @@ static float Prediction_ChangedMask(entity player, entity src) {
     else
         src.predict_flags &= ~PF_SAVE_FIRE;
 
+    if (src.movetype == MOVETYPE_WALK && src.gravitydir == '0 0 0' && !src.fixangle)
+        src.predict_flags |= PF_CLAMP_PITCH;
+    else
+        src.predict_flags &= ~PF_CLAMP_PITCH;
+
     player.predict_state.server_time = time;
 
     if (player.predict_flags & (PF_PMOVE | PF_POS)) {
@@ -1000,6 +1010,8 @@ void TFL_RecvPredictState() {
         float classic_conc = ((GETF(tfstate) & TFSTATE_CONC) && GETF(conc_state.mag) > 0);
         if (classic_conc)
             move_flags |= PMW_CLASSIC_CONC;
+        if (GETF(predict_flags) & PF_CLAMP_PITCH)
+            move_flags |= PMW_CLAMP_PITCH;
         WriteShort(MSG_MULTICAST, move_flags);
         COMM(Byte, movetype);
 #else
@@ -1018,8 +1030,13 @@ void TFL_RecvPredictState() {
             pstate_server.tfstate |= TFSTATE_CONC_CAP;
         float classic_conc = (pstate_server.pmove.flags & PMW_CLASSIC_CONC) != 0;
         pstate_server.pmove.jump_held = (pstate_server.pmove.flags & PMW_JUMP_HELD) != 0;
+        // Pair aim eligibility with this command even if its flags delta was lost.
+        pstate_server.predict_flags &= ~PF_CLAMP_PITCH;
+        if (pstate_server.pmove.flags & PMW_CLAMP_PITCH)
+            pstate_server.predict_flags |= PF_CLAMP_PITCH;
         pstate_server.pmove.flags &= ~(PMW_CUSTOM_HULL | PMW_FEIGNED | PMW_CANT_MOVE |
-                                      PMW_JUMP_HELD | PMW_CONC | PMW_CONC_CAP | PMW_CLASSIC_CONC);
+                                      PMW_JUMP_HELD | PMW_CONC | PMW_CONC_CAP |
+                                      PMW_CLASSIC_CONC | PMW_CLAMP_PITCH);
         pstate_server.pmove.mins = VEC_HULL_MIN;
         pstate_server.pmove.maxs = VEC_HULL_MAX;
 #endif

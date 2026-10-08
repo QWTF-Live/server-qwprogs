@@ -1087,7 +1087,7 @@ static void PM_NudgeDash(PM_Nudge* nudge, entity ent) {
     ent.velocity = nudge->dash_vel;
 }
 
-void PM_AddNudgeDash(float cseq) {
+void PM_AddNudgeDash(float cseq, vector command_forward) {
     PM_Nudge* n = find_nudge_slot();
     if (!n)
         return;
@@ -1096,10 +1096,10 @@ void PM_AddNudgeDash(float cseq) {
     n->seq = cseq;
 
     // The server uses the model's forward, with one third of the view pitch.
-    // Replay can leave input_angles on another command, so derive the pitch
-    // from the weapon driver's forward and leave its aim basis untouched.
-    vector horizontal = [v_forward.x, v_forward.y, 0];
-    float pitch = atan2(v_forward.z, vlen(horizontal));
+    // The command's original forward precedes the post-move weapon pitch
+    // clamp. Keep the model's pitch and leave the weapon aim basis untouched.
+    vector horizontal = [command_forward.x, command_forward.y, 0];
+    float pitch = atan2(command_forward.z, vlen(horizontal));
     n->dash_vel = normalize(horizontal) * (540 * cos(pitch / 3));
     n->dash_vel.z = 181;
 }

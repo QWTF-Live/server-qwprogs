@@ -890,7 +890,8 @@ void WP_HandleGrenadeInputs() {
 }
 
 float PM_Enabled();
-void PM_AddNudgeDash(float cseq);
+void PM_AddNudgeDash(float cseq, vector command_forward);
+static vector wp_move_forward;
 
 
 static float disp_index, sentry_index;
@@ -1384,7 +1385,7 @@ static void WP_Special() {
         case PC_SCOUT:
             cooldown = 1;
             if (PM_Enabled() && IsEffectFrame()) {
-                PM_AddNudgeDash(pstate_pred.seq);
+                PM_AddNudgeDash(pstate_pred.seq, wp_move_forward);
                 Predicted_Sound("dash.wav", CHAN_BODY, 1);
             }
             break;
@@ -2041,7 +2042,12 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
               (shared_crandom(PRNG_WEAP) * 10 * v_right);
       }
   }
-  proj.angles = input_angles; proj.angles[0] *= -1;
+  if (fpp_type == FPP_GRENADE)
+      proj.angles = vectoangles(proj.velocity);
+  else {
+      proj.angles = input_angles;
+      proj.angles[0] *= -1;
+  }
 
   proj.s_origin = proj.origin;
   proj.created_seq = pstate_pred.seq;
@@ -2791,9 +2797,20 @@ static void PredictConc() {
 void PM_SyncTo(float seq);
 void PM_TestJump();
 
+static vector WP_ClampActionAngles(vector angles, float minpitch, float maxpitch) {
+    if (pstate_server.predict_flags & PF_CLAMP_PITCH)
+        angles.x = bound(minpitch, angles.x, maxpitch);
+    return angles;
+}
+
 static void WP_UpdatePredict() {
     PredictConc(); // Looks like this is missing time/prediction interp
     getinputstate(pstate_server.seq); // Input belonging to the received state.
+
+    string pitch = serverkey("minpitch");
+    float minpitch = pitch != "" ? stof(pitch) : -70;
+    pitch = serverkey("maxpitch");
+    float maxpitch = pitch != "" ? stof(pitch) : 80;
 
     float old_input_buttons;
     int pframe = pstate_server.seq + 1;
@@ -2806,6 +2823,11 @@ static void WP_UpdatePredict() {
         if (!getinputstate(pframe) || input_timelength <= 0)
             break;
         makevectors(input_angles);
+        wp_move_forward = v_forward;
+        vector action_angles = input_angles;
+        // Native clamps v_angle after movement, before weapon actions. FO
+        // concussion can exceed the limits after the engine's input clamp.
+        action_angles = WP_ClampActionAngles(action_angles, minpitch, maxpitch);
 
         pstate_pred.seq = pframe;
         float chain_len = input_timelength;
@@ -2841,7 +2863,16 @@ static void WP_UpdatePredict() {
         if (input_impulse)
           pstate_pred.impulse = input_impulse;
 
+        // PM_SyncTo can leave input_angles on the rendered view. Actions use
+        // this command's post-move aim; movement (including dash) keeps its
+        // original input. Leave the caller's input and aim basis intact.
+        vector held_angles = input_angles;
+        vector held_forward = v_forward, held_right = v_right, held_up = v_up;
+        input_angles = action_angles;
+        makevectors(action_angles);
         WP_Frame();
+        input_angles = held_angles;
+        v_forward = held_forward; v_right = held_right; v_up = held_up;
     }
 
     RenderPipeLockout(FALSE);

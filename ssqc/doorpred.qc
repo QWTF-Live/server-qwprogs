@@ -189,6 +189,7 @@ float DoorNet_Send(entity viewer, float sf) {
         return FALSE;
     if (!DoorNet_Wanted(viewer))
         return FALSE;   // and removed from a client that stopped asking
+    viewer.dn_streamed_doors = TRUE;
     DoorNet_Capture(self, self.dn_door, viewer);
     return DoorNet_Write(sf);
 }
@@ -379,7 +380,9 @@ void DoorNet_Retire(entity d) {
     entity* viewers = find_list(classname, "player", EV_STRING, count);
     for (int i = 0; i < count; i++) {
         entity p = viewers[i];
-        if (!DoorNet_Wanted(p))
+        // Keep notifying former viewers: old projectile anchors can retain
+        // these brushes even after movement prediction is switched off.
+        if (!p.dn_streamed_doors)
             continue;
         DN_Retirement* n = memalloc(sizeof(DN_Retirement));
         n->serial = c.dn_serial;
@@ -396,7 +399,7 @@ void DoorNet_ConsumeRetirements() {
     self.dn_retirements = 0;
     while (n) {
         DN_Retirement* next = n->next;
-        if (DoorNet_Wanted(self))
+        if (self.dn_streamed_doors)
             DoorNet_SendRetirement(n->serial, n->tref, self.cmd_sequence, self.spawn_gen);
         memfree(n);
         n = next;

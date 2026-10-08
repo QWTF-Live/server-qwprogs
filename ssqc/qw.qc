@@ -56,6 +56,8 @@ typedef struct DN_Retirement {
     float tref;
 } DN_Retirement;
 .DN_Retirement* dn_retirements;
+// A client can stop prediction while still holding an older brush query.
+.float dn_streamed_doors;
 
 .float pm_in_command;
 // Engine-provided (fteqw fork): the client's own clock stamp and input frame

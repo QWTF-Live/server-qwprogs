@@ -11,6 +11,9 @@
 // it draws, but a door that is also a floor would carry a rider, which is
 // the engine's to do, so it stays an engine entity.
 
+static int dn_next_serial;
+static float dn_frame_end;
+
 .entity dn_net;         // a door: its companion
 .entity dn_door;        // a companion: its door
 .vector dn_legfrom;     // a door: where the leg it is on started
@@ -285,6 +288,9 @@ void DoorNet_Frame() {
                 continue;
             entity c = spawn();
             c.classname = "door_net";
+            if (!d.dn_serial)
+                d.dn_serial = ++dn_next_serial;
+            c.dn_serial = d.dn_serial;
             c.dn_door = d;
             c.SendEntity = DoorNet_Send;
             c.SendFlags = DN_ALL;
@@ -329,16 +335,70 @@ void DoorNet_Frame() {
     }
 }
 
+// From PlayerPreThink, so for the real body's commands only: a death ghost's
+// command runs from PostThink and never comes here.  The total goes to the
+// command that consumes it and is cleared, so that no later command recovered
+// in the same packet announces it again.
 void DoorNet_ConsumePush() {
-    if (ghost_command || !self.dn_pending_seq || self.dn_pending_seq > self.cmd_sequence)
+    if (!self.dn_pending_seq || self.dn_pending_seq > self.cmd_sequence)
         return;
     if (self.dn_pending_gen == self.spawn_gen && DoorNet_Wanted(self)) {
         DoorNet_SendConsumedPush(self.cmd_sequence, self.dn_pending_seq,
             self.spawn_gen, time, self.dn_pending_push,
             (self.flags & FL_ONGROUND) != 0, self.mins, self.maxs);
     }
-    // This accumulation belongs to the real body only, not a following ghost
-    // command or any other recovered command in this packet.
     self.dn_pending_seq = 0;
     self.dn_pending_push = '0 0 0';
+}
+
+.float dn_retiring;     // a companion: its door's removal is already queued
+
+void DoorNet_BeginFrame() {
+    // Entity thinks can warp time back within this frame. Geometry changes
+    // become the world's next linked state, at its end, rather than that think.
+    dn_frame_end = time + frametime;
+}
+
+void DoorNet_ClearRetirements(entity p) {
+    DN_Retirement* n = p.dn_retirements;
+    p.dn_retirements = 0;
+    while (n) {
+        DN_Retirement* next = n->next;
+        memfree(n);
+        n = next;
+    }
+}
+
+void DoorNet_Retire(entity d) {
+    entity c = d.dn_net;
+    if (!DoorNet_Valid(c) || c.dn_door != d || c.dn_retiring)
+        return;
+    c.dn_retiring = TRUE;
+    float tref = max(dn_frame_end, RealTime());
+    int count;
+    entity* viewers = find_list(classname, "player", EV_STRING, count);
+    for (int i = 0; i < count; i++) {
+        entity p = viewers[i];
+        if (!DoorNet_Wanted(p))
+            continue;
+        DN_Retirement* n = memalloc(sizeof(DN_Retirement));
+        n->serial = c.dn_serial;
+        n->tref = tref;
+        n->next = p.dn_retirements;
+        p.dn_retirements = n;
+    }
+}
+
+// From SV_RunClientCommand, which a death ghost's command does not come
+// through: the command named is the real body's, the first without the brush.
+void DoorNet_ConsumeRetirements() {
+    DN_Retirement* n = self.dn_retirements;
+    self.dn_retirements = 0;
+    while (n) {
+        DN_Retirement* next = n->next;
+        if (DoorNet_Wanted(self))
+            DoorNet_SendRetirement(n->serial, n->tref, self.cmd_sequence, self.spawn_gen);
+        memfree(n);
+        n = next;
+    }
 }

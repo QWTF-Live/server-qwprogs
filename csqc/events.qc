@@ -32,6 +32,10 @@ void() CSQC_Parse_Event = {
             PM_ParseSentryHit();
             break;
 
+        case MSG_PM_DOOR_RETIRE:
+            DoorNet_RecvRetirement();
+            break;
+
         case MSG_PM_DOOR_PUSH:
             DoorNet_RecvConsumedPush();
             break;

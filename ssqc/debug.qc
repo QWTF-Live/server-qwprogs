@@ -1,6 +1,8 @@
 float () CheckExistence;
 entity(float gno) Findgoal;
 
+void DoorNet_Retire(entity d);
+void DoorNet_ClearRetirements(entity p);
 void (entity te) dremove =
 {
     if (te == world) {
@@ -12,6 +14,9 @@ void (entity te) dremove =
     if (te.is_removed == TRUE)
         return;
 
+    DoorNet_Retire(te);
+    if (te.classname == "player")
+        DoorNet_ClearRetirements(te);
     te.is_removed = TRUE;
     remove(te);
 };

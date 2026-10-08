@@ -261,20 +261,149 @@ static void DoorPred_ClearMotion(int slot) {
 void PM_DoorPushSnapshot(entity d);
 void PM_DoorFlightChanged();
 
-void DoorPred_Removed() {
-    if (self.dp_slot) {
-        DoorPred_ClearHeld(self.dp_slot - 1);
-        DoorPred_ClearMotion(self.dp_slot - 1);
-        dp_door[self.dp_slot - 1] = world;
-        dp_count--;
+.float dp_detached, dp_retire_t, dp_retire_seq, dp_retire_gen;
+.float dp_trace_solid;
+static float dp_move_scope;
+float PM_DoorMoveAlive(entity d, float t);
+float PM_DoorHistoryNeeded(entity d);
+
+static float DoorPred_AliveAt(entity d, float t) {
+    if (d.dp_retire_t)
+        return t < d.dp_retire_t;
+    return !d.dp_detached;
+}
+
+typedef struct {
+    int serial;
+    float tref, seq, gen;
+} DP_Retirement;
+static DP_Retirement dp_retirements[DP_MAX];
+static int dp_retirement_head;
+
+static void DoorPred_ApplyRetirement(entity d) {
+    for (int k = 0; k < DP_MAX; k++) {
+        DP_Retirement* n = &dp_retirements[k];
+        if (!n->serial || n->serial != d.dn_serial)
+            continue;
+        if (d.dp_retire_t == n->tref && d.dp_retire_seq == n->seq && d.dp_retire_gen == n->gen)
+            return;
+        d.dp_retire_t = n->tref;
+        d.dp_retire_seq = n->seq;
+        d.dp_retire_gen = n->gen;
+        d.solid = SOLID_NOT;
+        setorigin(d, d.origin);
+        PM_DoorHistoryChanged(d.dp_slot - 1, 0);
         PM_DoorFlightChanged();
+        return;
     }
 }
 
+void DoorPred_Retirement(int serial, float tref, float seq, float gen) {
+    if (!serial || tref <= 0 || seq <= 0)
+        return;
+    DP_Retirement* n = 0;
+    for (int k = 0; k < DP_MAX; k++)
+        if (dp_retirements[k].serial == serial) {
+            n = &dp_retirements[k];
+            break;
+        }
+    if (!n)
+        n = &dp_retirements[dp_retirement_head++ % DP_MAX];
+    n->serial = serial;
+    n->tref = tref;
+    n->seq = seq;
+    n->gen = gen;
+    for (int i = 0; i < DP_MAX; i++) {
+        entity d = dp_door[i];
+        if (d && d.dn_serial == serial)
+            DoorPred_ApplyRetirement(d);
+    }
+}
+
+static void DoorPred_FreeSlot(int slot) {
+    DoorPred_ClearHeld(slot);
+    DoorPred_ClearMotion(slot);
+    dp_door[slot] = world;
+    dp_count--;
+    dp_pred_t[slot] = dp_pred_close[slot] = dp_pred_ready[slot] = 0;
+}
+
+void DoorPred_PruneHistory() {
+    for (int i = 0; i < DP_MAX; i++) {
+        entity d = dp_door[i];
+        if (!d || !d.dp_detached || PM_DoorHistoryNeeded(d))
+            continue;
+        DoorPred_FreeSlot(i);
+        remove(d);
+    }
+}
+
+void DoorPred_Removed() {
+    if (self.dp_slot) {
+        int slot = (int)self.dp_slot - 1;
+        entity retained = spawn();
+        copyentity(self, retained);
+        retained.dp_detached = TRUE;
+        retained.classname = "door_history";
+        retained.solid = SOLID_NOT;
+        retained.removefunc = __NULL__;
+        retained.drawmask = 0;
+        setorigin(retained, retained.origin);
+        dp_door[slot] = retained;
+        DoorPred_ApplyRetirement(retained);
+        PM_DoorHistoryChanged(slot, 0);
+        PM_DoorFlightChanged();
+        self.dp_slot = 0;
+        return;
+    }
+
+}
+
+void DoorPred_NewEntity() {
+    // Keep the old model and motion before a reused entity's fields are read.
+    if (self.dp_slot)
+        DoorPred_Removed();
+    self.dp_detached = self.dp_retire_t = self.dp_retire_seq = self.dp_retire_gen = 0;
+}
+
 void DoorPred_Updated(entity d, float isnew, float sf) {
+    float reattached = FALSE;
+    if (!d.dp_slot) {
+        for (int slot = 0; slot < DP_MAX; slot++) {
+            entity previous = dp_door[slot];
+            if (!previous || previous == d || previous.dn_serial != d.dn_serial)
+                continue;
+            d.dp_slot = slot + 1;
+            d.dp_retire_t = previous.dp_retire_t;
+            d.dp_retire_seq = previous.dp_retire_seq;
+            d.dp_retire_gen = previous.dp_retire_gen;
+            d.dp_detached = FALSE;
+            d.classname = "door_pred";
+            d.solid = d.dp_retire_t ? SOLID_NOT : SOLID_BSP;
+            d.movetype = MOVETYPE_NONE;
+            d.dimension_solid = DP_DIM;
+            d.drawmask = 0;
+            d.removefunc = DoorPred_Removed;
+            dp_door[slot] = d;
+            if (previous.dp_detached) {
+                remove(previous);
+            } else {
+                // A replacement can arrive before the old proxy's removal.
+                // Leave that engine-owned entity inert until its callback.
+                previous.dp_slot = 0;
+                previous.removefunc = __NULL__;
+                previous.solid = SOLID_NOT;
+                setorigin(previous, previous.origin);
+            }
+            reattached = TRUE;
+            PM_DoorHistoryChanged(slot, 0);
+            break;
+        }
+    }
     if (sf & DN_MOTION)
         PM_DoorPushSnapshot(d);
     if (!d.dp_slot) {
+        DoorPred_PruneHistory();
         float i;
         for (i = 0; i < DP_MAX; i++)
             if (!dp_door[i])
@@ -300,7 +429,7 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         if (CVARF(pm_doorsdebug))
             printf("doorpred: door %.0f predicted (slot %.0f)\n", d.dn_doornum, i);
     }
-    if (isnew) {
+    if (isnew && !reattached) {
         DoorPred_ClearHeld(d.dp_slot - 1);
         DoorPred_ClearMotion(d.dp_slot - 1);
     }
@@ -312,6 +441,8 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         setmodelindex(d, d.dn_modelindex);
     if (isnew)
         setorigin(d, d.dn_org);     // solid where the server has it until first drawn
+    if (sf & DN_STATIC)
+        DoorPred_ApplyRetirement(d);
     if (sf & (DN_STATIC | DN_MOTION))
         PM_DoorFlightChanged();
 }
@@ -403,6 +534,17 @@ void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
             continue;
         vector at = DoorPred_Pos(i, d, t);
         d.dp_trace_moved = FALSE;
+        if (d.dp_detached || d.dp_retire_t) {
+            d.dp_trace_org = d.origin;
+            d.dp_trace_solid = d.solid;
+            d.dp_trace_moved = TRUE;
+            float live = DoorPred_AliveAt(d, t);
+            if (dp_move_scope)
+                live = (PM_DoorMoveAlive(d, t) && d.dn_collides);
+            d.solid = live ? SOLID_BSP : SOLID_NOT;
+            setorigin(d, at);
+            continue;
+        }
         if (at == d.origin)
             continue;
         if (bounded) {
@@ -426,6 +568,8 @@ void DoorPred_RestoreAfterTrace() {
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
         if (d && d.dp_trace_moved) {
+            if (d.dp_detached || d.dp_retire_t)
+                d.solid = d.dp_trace_solid;
             setorigin(d, d.dp_trace_org);
             d.dp_trace_moved = FALSE;
         }
@@ -451,6 +595,7 @@ static void DoorPred_SelectMove() {
 // move's own nudge and slide then meet them as the server's do.  Not nested
 // with the trace scopes above.
 void DoorPred_BeginMove(entity ent, float t) {
+    dp_move_scope = TRUE;
     DoorPred_SelectMove();
     for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
@@ -466,6 +611,7 @@ void DoorPred_BeginMove(entity ent, float t) {
 }
 
 void DoorPred_EndMove() {
+    dp_move_scope = FALSE;
     DoorPred_RestoreAfterTrace();
     for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
@@ -521,7 +667,7 @@ void DoorPred_Touch(entity ent, float t) {
     const vector margin = '1 1 1';  // the engine grows both boxes a unit when linking
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
-        if (!d || !d.dn_fires)
+        if (!d || !d.dn_fires || !PM_DoorMoveAlive(d, t))
             continue;
         vector lo = d.dn_fmin - ent.maxs - margin;
         vector hi = d.dn_fmax - ent.mins + margin;
@@ -589,6 +735,7 @@ void DoorPred_DebugAck(float seq, vector server_org, float server_t) {
 }
 
 void DoorPred_AddToScene() {
+    DoorPred_PruneHistory();
     if (!dp_count)
         return;
     float t = time;
@@ -598,6 +745,8 @@ void DoorPred_AddToScene() {
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
         if (!d)
+            continue;
+        if (!DoorPred_AliveAt(d, t))
             continue;
         vector o = DoorPred_Pos(i, d, t);
         setorigin(d, o);

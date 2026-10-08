@@ -27,6 +27,7 @@ const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
 enumflags { DNC_ONGROUND, DNC_HULL };
 enumflags { DNP_FIRES, DNP_COLLIDES, DNP_TOUCHES };
 
+.int dn_serial;                 // brush lifetime, independent of reused companion slots
 .float dn_modelindex;
 .float dn_doornum;              // the door's own entity number
 .vector dn_pos1, dn_pos2;       // closed and open
@@ -187,10 +188,14 @@ float DoorNet_Write(float sf) {
 #else
 #define DCOMM(_type, _field) self.##_field = Read##_type()
 void DoorPred_Updated(entity d, float isnew, float sf);
+void DoorPred_NewEntity();
 void EntUpdate_Door(float isnew) {
+    if (isnew)
+        DoorPred_NewEntity();
     float sf = ReadByte();
 #endif
     if (sf & DN_STATIC) {
+        DCOMM(Int, dn_serial);
         DCOMM(Short, dn_modelindex);
         DCOMM(Short, dn_doornum);
         DCOMMV(dn_pos1);
@@ -321,3 +326,30 @@ void DoorNet_RecvConsumedPush() {
 #endif
 }
 #undef DPCOMM
+
+// An edict removal carries no time or command boundary. The lifetime token
+// binds this notice to the brush even if its companion's slot is reused.
+#ifdef SSQC
+#define DRCOMM(_type, _name) Write##_type(MSG_MULTICAST, _name)
+void DoorNet_SendRetirement(int serial, float tref, float seq, float gen) {
+    msg_entity = self;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_PM_DOOR_RETIRE);
+#else
+#define DRCOMM(_type, _name) _name = Read##_type()
+void DoorPred_Retirement(int serial, float tref, float seq, float gen);
+void DoorNet_RecvRetirement() {
+    int serial;
+    float tref, seq, gen;
+#endif
+    DRCOMM(Int, serial);
+    DRCOMM(Float, tref);
+    DRCOMM(Float, seq);
+    DRCOMM(Float, gen);
+#ifdef SSQC
+    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+#else
+    DoorPred_Retirement(serial, tref, seq, gen);
+#endif
+}
+#undef DRCOMM

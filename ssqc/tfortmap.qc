@@ -1686,7 +1686,7 @@ void (entity Goal, entity AP) DoTriggerWork = {
         do {
             t = find(t, targetname, Goal.killtarget);
             if (t != world)
-                remove(t);
+                dremove(t);
         } while (t != world);
     }
     if (Goal.target) {

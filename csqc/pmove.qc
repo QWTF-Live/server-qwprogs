@@ -3734,3 +3734,60 @@ void PMD_DrawGraphs(float width) {
         PMD_Graph(ERROR_POS, 0, c1, c2, '1 0 0');
 
 }
+
+
+float PM_DoorMoveAlive(entity d, float t) {
+    if (d.dp_retire_seq && d.dp_retire_gen == getstatf(STAT_SPAWN_GEN) && pm.seq)
+        return pm.seq < d.dp_retire_seq;
+    if (d.dp_retire_t)
+        return t < d.dp_retire_t;
+    return !d.dp_detached;
+}
+
+static float PM_DoorProjectileNeeded(entity e, float until) {
+    if (!e.fpp.index)
+        return FALSE;
+    float anchor = e.s_time;
+    if (!e.entnum && e.first_phys_time)
+        anchor = e.first_phys_time;
+    // Forecast invalidation can rewind to an anchor after rendering passed it.
+    if (anchor && anchor <= until)
+        return TRUE;
+    if (e.phys_time && e.phys_time <= until)
+        return TRUE;
+    return FALSE;
+}
+
+float PM_DoorHistoryNeeded(entity d) {
+    // A removal may precede its reliable notice. Do not discard the brush
+    // based on its older motion reference while that boundary is unknown.
+    if (!d.dp_retire_t && PM_WantPmove() && PM_DoorPred())
+        return TRUE;
+    float until = d.dp_retire_t ? d.dp_retire_t : d.dn_tref;
+    // The saved previous snapshot can still drive an error replay. Keep a
+    // quarter second for announced backward clock corrections as well.
+    until += .25;
+    if (PM_Enabled()) {
+        if (pm_s.seq && pm_s.interp_t - pm_s.clock_skew <= until)
+            return TRUE;
+        if (pm_so.seq && pm_so.interp_t - pm_so.clock_skew <= until)
+            return TRUE;
+        if (pm_c.seq && pm_c.interp_t - pm_c.clock_skew <= until)
+            return TRUE;
+        if (d.dp_retire_seq && d.dp_retire_gen == getstatf(STAT_SPAWN_GEN)) {
+            if ((pm_s.seq && pm_s.seq < d.dp_retire_seq) ||
+                (pm_so.seq && pm_so.seq < d.dp_retire_seq) ||
+                (pm_c.seq && pm_c.seq < d.dp_retire_seq))
+                return TRUE;
+        }
+    }
+    int count;
+    entity* missiles = find_list(predraw, PP_PredrawActive, EV_FUNCTION, count);
+    for (int i = 0; i < count; i++)
+        if (PM_DoorProjectileNeeded(missiles[i], until))
+            return TRUE;
+    for (entity e = predicted_projectiles; e; e = e.pred_next)
+        if (PM_DoorProjectileNeeded(e, until))
+            return TRUE;
+    return FALSE;
+}

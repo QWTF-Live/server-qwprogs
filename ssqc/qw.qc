@@ -45,6 +45,18 @@ entity Knock_Defer(entity targ, vector src, float kind);
 void Knock_SendOrder(entity k, entity source);
 void Knock_SendBlast(entity k, entity source);
 void Knock_SendSentryHit(entity targ, entity source, vector impulse, float moment);
+
+// Door prediction, per player (doorpred.qc).  Both lists are heap nodes, freed
+// when the player disconnects.
+// Predicted brushes removed since their last move: each is sent with their
+// next command, the first to run without it.
+typedef struct DN_Retirement {
+    DN_Retirement* next;
+    int serial;
+    float tref;
+} DN_Retirement;
+.DN_Retirement* dn_retirements;
+
 .float pm_in_command;
 // Engine-provided (fteqw fork): the client's own clock stamp and input frame
 // number for the command being run, valid from PlayerPreThink through

@@ -3403,6 +3403,7 @@ static void Ghost_Carry(entity from, entity to) {
     to.cmd_stamp_clock = from.cmd_stamp_clock;
     to.cmd_clock_lead_min = from.cmd_clock_lead_min;
     to.cmd_clock_lead_at = from.cmd_clock_lead_at;
+    to.dn_retirements = from.dn_retirements;
     to.pending_knock = from.pending_knock;   // one list, drained by whoever runs the command
     to.last_death = from.last_death;
     to.ghost = from.ghost;
@@ -3469,7 +3470,9 @@ static void Ghost_RunCommand() {
     // The stash carries the player's own classname until the Neutralise below,
     // so nothing here may be conditional on it holding GHOST_CLASSNAME.
     entity knocks = self.pending_knock;
+    DN_Retirement* retirements = self.dn_retirements;
     copyentity(ghost_stash, self);
+    self.dn_retirements = retirements;
     self.pending_knock = knocks;
     Ghost_Neutralise(ghost_stash);
     setorigin(self, self.origin);   // relink after the copy
@@ -3669,6 +3672,7 @@ void () CountMatchPlayersAndReset = {
 }
 
 void () ClientDisconnect = {
+    DoorNet_ClearRetirements(self);
     PMD_Refresh(self);
     if (self.ghost) {
         remove(self.ghost);

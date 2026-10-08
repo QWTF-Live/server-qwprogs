@@ -506,7 +506,9 @@ void AddToBodyQueue(entity ent) {
     ent.bodyqueue = nb;
 };
 
+void DoorNet_BeginFrame();
 void () StartFrame = {
+    DoorNet_BeginFrame();
     SpawnProtect_Pulse();
     DoorNet_Frame();
     PMQC_ServerVars();

@@ -219,7 +219,7 @@ void () SUB_UseTargets = {
             t = find(t, targetname, self.killtarget);
             if (!t)
                 return;
-            remove(t);
+            dremove(t);
 
         } while (TRUE);
     }

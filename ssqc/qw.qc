@@ -58,7 +58,15 @@ typedef struct DN_Retirement {
 .DN_Retirement* dn_retirements;
 // A client can stop prediction while still holding an older brush query.
 .float dn_streamed_doors;
+// Whether each predicted door blocked their last move, sent when it changes.
+typedef struct DN_Collision {
+    DN_Collision* next;
+    int serial;
+    float gen, collides;
+} DN_Collision;
+.DN_Collision* dn_collisions;
 
+// From PlayerPreThink until that command's PostThink work is done.
 .float pm_in_command;
 // Engine-provided (fteqw fork): the client's own clock stamp and input frame
 // number for the command being run, valid from PlayerPreThink through

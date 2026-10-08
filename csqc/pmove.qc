@@ -3793,3 +3793,21 @@ float PM_DoorHistoryNeeded(entity d) {
             return TRUE;
     return FALSE;
 }
+
+float PM_DoorSequence() { return pm.seq; }
+
+float PM_DoorCollisionBeforeNeeded(float seq, float gen, float tref) {
+    float until = tref + .25;
+    if (time <= until)
+        return TRUE;
+    if (!PM_Enabled())
+        return FALSE;
+    if ((pm_s.seq && pm_s.interp_t - pm_s.clock_skew <= until) ||
+        (pm_so.seq && pm_so.interp_t - pm_so.clock_skew <= until) ||
+        (pm_c.seq && pm_c.interp_t - pm_c.clock_skew <= until))
+        return TRUE;
+    if (gen == getstatf(STAT_SPAWN_GEN))
+        return ((pm_s.seq && pm_s.seq < seq) || (pm_so.seq && pm_so.seq < seq) ||
+                (pm_c.seq && pm_c.seq < seq));
+    return FALSE;
+}

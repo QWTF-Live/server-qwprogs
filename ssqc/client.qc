@@ -3405,6 +3405,7 @@ static void Ghost_Carry(entity from, entity to) {
     to.cmd_clock_lead_at = from.cmd_clock_lead_at;
     to.dn_retirements = from.dn_retirements;
     to.dn_streamed_doors = from.dn_streamed_doors;
+    to.dn_collisions = from.dn_collisions;
     to.pending_knock = from.pending_knock;   // one list, drained by whoever runs the command
     to.last_death = from.last_death;
     to.ghost = from.ghost;
@@ -3675,6 +3676,7 @@ void () CountMatchPlayersAndReset = {
 void () ClientDisconnect = {
     self.dn_streamed_doors = FALSE;
     DoorNet_ClearRetirements(self);
+    DoorNet_ClearCollisions(self);
     PMD_Refresh(self);
     if (self.ghost) {
         remove(self.ghost);

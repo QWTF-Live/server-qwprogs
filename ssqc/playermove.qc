@@ -281,9 +281,11 @@ void PMQC_MoveCommand() {
 }
 
 void DoorNet_ConsumeRetirements();
+void DoorNet_RecordCollisions();
 void SV_RunClientCommand() {
     // After PreThink: even a brush removed there is absent from this move.
     DoorNet_ConsumeRetirements();
+    DoorNet_RecordCollisions();
     PMQC_MoveCommand();
     if (!self.is_spectator && self.classname == "player")
         PlayerPostThinkCommand();

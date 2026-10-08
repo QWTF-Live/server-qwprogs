@@ -49,6 +49,7 @@ enumflags { DNP_FIRES, DNP_COLLIDES, DNP_TOUCHES };
 .vector dn_push_mins, dn_push_maxs;  // current native hull at the notification
 
 .float dn_fires;                // this client's touch opens it
+.float dn_cseq, dn_cgen;        // last command and life preceding snapshot policy
 .float dn_collides;             // native movement dimensions include this brush
 .float dn_touches;              // native brush touch dimensions permit its callback
 
@@ -257,6 +258,8 @@ void EntUpdate_Door(float isnew) {
         }
     }
     if (sf & DN_FIRES) {
+        DCOMM(Float, dn_cseq);
+        DCOMM(Float, dn_cgen);
 #ifdef SSQC
         float policy = (self.dn_fires ? DNP_FIRES : 0) |
                        (self.dn_collides ? DNP_COLLIDES : 0) |
@@ -353,3 +356,29 @@ void DoorNet_RecvRetirement() {
 #endif
 }
 #undef DRCOMM
+
+#ifdef SSQC
+void DoorNet_SendCollision(int serial, float seq, float gen, float tref, float collides) {
+    msg_entity = self;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_PM_DOOR_COLLIDE);
+#define DCC(_type, _field) Write##_type(MSG_MULTICAST, _field)
+#else
+void DoorPred_Collision(int serial, float seq, float gen, float tref, float collides);
+void DoorNet_RecvCollision() {
+    int serial;
+    float seq, gen, tref, collides;
+#define DCC(_type, _field) _field = Read##_type()
+#endif
+    DCC(Int, serial);
+    DCC(Float, seq);
+    DCC(Float, gen);
+    DCC(Float, tref);
+    DCC(Byte, collides);
+#ifdef SSQC
+    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+#else
+    DoorPred_Collision(serial, seq, gen, tref, collides);
+#endif
+}
+#undef DCC

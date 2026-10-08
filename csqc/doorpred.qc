@@ -275,6 +275,122 @@ static float DoorPred_AliveAt(entity d, float t) {
     return !d.dp_detached || t <= d.dn_tref;
 }
 
+typedef struct DP_Collision {
+    DP_Collision* next;
+    int serial;
+    float seq, gen, tref, collides;
+} DP_Collision;
+static DP_Collision* dp_collisions;
+static int dp_collision_superseded; // records with a newer one for their brush: all a prune can free
+.float dp_cfrom, dp_cgen, dp_clast, dp_chave;
+float PM_DoorSequence();
+float PM_DoorCollisionBeforeNeeded(float seq, float gen, float tref);
+
+static DP_Collision* DoorPred_CollisionAt(int serial, float seq, float gen) {
+    DP_Collision* best = 0;
+    for (DP_Collision* n = dp_collisions; n; n = n->next)
+        if (n->serial == serial && n->gen == gen && n->seq <= seq)
+            if (!best || n->seq > best->seq)
+                best = n;
+    return best;
+}
+
+static float DoorPred_Collides(entity d) {
+    float seq = PM_DoorSequence(), gen = getstatf(STAT_SPAWN_GEN);
+    DP_Collision* n = DoorPred_CollisionAt(d.dn_serial, seq, gen);
+    float from = d.dp_cfrom;
+    // A snapshot describes the policy after its last command. An actual
+    // command can prove an intervening policy even when snapshots missed it.
+    if (n && n->collides != d.dn_collides && n->seq >= from &&
+        d.dn_cseq >= n->seq)
+        from = d.dn_cseq + 1;
+    if (d.dp_chave && d.dn_cgen == gen && seq >= from &&
+        (!n || n->seq <= d.dn_cseq))
+        return d.dn_collides;
+    if (n)
+        return n->collides;
+    return d.dn_collides;
+}
+
+void DoorPred_Collision(int serial, float seq, float gen, float tref, float collides) {
+    if (!serial || seq <= 0 || tref <= 0)
+        return;
+    float known = FALSE;
+    for (DP_Collision* previous = dp_collisions; previous; previous = previous->next) {
+        if (previous->serial != serial)
+            continue;
+        known = TRUE;
+        if (previous->seq == seq && previous->gen == gen) {
+            if (tref < previous->tref || previous->collides == collides)
+                return;
+            previous->tref = tref;
+            previous->collides = collides;
+            for (int i = 0; i < DP_MAX; i++) {
+                entity d = dp_door[i];
+                if (d && d.dn_serial == serial)
+                    PM_DoorHistoryChanged(i, 0);
+            }
+            return;
+        }
+    }
+    DP_Collision* n = memalloc(sizeof(DP_Collision));
+    n->serial = serial; n->seq = seq; n->gen = gen; n->tref = tref; n->collides = collides;
+    n->next = dp_collisions; dp_collisions = n;
+    if (known)
+        dp_collision_superseded++;
+    // Initial policy establishes history but does not contradict the live
+    // snapshot. Changes can replace a cached replay of an older command.
+    DP_Collision* previous = DoorPred_CollisionAt(serial, seq - 1, gen);
+    if (previous && previous->collides == collides)
+        return;
+    for (int i = 0; i < DP_MAX; i++) {
+        entity d = dp_door[i];
+        if (d && d.dn_serial == serial &&
+            (previous || d.dn_collides != collides))
+            PM_DoorHistoryChanged(i, 0);
+    }
+}
+
+static void DoorPred_ClearCollisions(int serial) {
+    int removed = 0;
+    DP_Collision* previous = 0;
+    DP_Collision* n = dp_collisions;
+    while (n) {
+        DP_Collision* next = n->next;
+        if (n->serial == serial) {
+            removed++;
+            if (previous) previous->next = next; else dp_collisions = next;
+            memfree(n);
+        } else previous = n;
+        n = next;
+    }
+    if (removed > 1)
+        dp_collision_superseded -= removed - 1;
+}
+
+// Every frame, and quadratic in the records: nothing to do while each brush
+// has only its newest.
+static void DoorPred_PruneCollisions() {
+    if (!dp_collision_superseded)
+        return;
+    DP_Collision* previous = 0;
+    DP_Collision* n = dp_collisions;
+    while (n) {
+        DP_Collision* next = n->next;
+        DP_Collision* newer = 0;
+        for (DP_Collision* m = dp_collisions; m; m = m->next)
+            if (m->serial == n->serial && m->seq > n->seq)
+                if (!newer || m->seq < newer->seq)
+                    newer = m;
+        if (newer && !PM_DoorCollisionBeforeNeeded(newer->seq, newer->gen, newer->tref)) {
+            dp_collision_superseded--;
+            if (previous) previous->next = next; else dp_collisions = next;
+            memfree(n);
+        } else previous = n;
+        n = next;
+    }
+}
+
 typedef struct {
     int serial;
     float tref, seq, gen;
@@ -323,6 +439,7 @@ void DoorPred_Retirement(int serial, float tref, float seq, float gen) {
 }
 
 static void DoorPred_FreeSlot(int slot) {
+    DoorPred_ClearCollisions(dp_door[slot].dn_serial);
     DoorPred_ClearHeld(slot);
     DoorPred_ClearMotion(slot);
     dp_door[slot] = world;
@@ -331,6 +448,7 @@ static void DoorPred_FreeSlot(int slot) {
 }
 
 void DoorPred_PruneHistory() {
+    DoorPred_PruneCollisions();
     for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
         if (!d || !d.dp_detached || PM_DoorHistoryNeeded(d))
@@ -366,6 +484,7 @@ void DoorPred_NewEntity() {
     if (self.dp_slot)
         DoorPred_Removed();
     self.dp_detached = self.dp_retire_t = self.dp_retire_seq = self.dp_retire_gen = 0;
+    self.dp_cfrom = self.dp_cgen = self.dp_clast = self.dp_chave = 0;
 }
 
 void DoorPred_Updated(entity d, float isnew, float sf) {
@@ -379,6 +498,8 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
             d.dp_retire_t = previous.dp_retire_t;
             d.dp_retire_seq = previous.dp_retire_seq;
             d.dp_retire_gen = previous.dp_retire_gen;
+            d.dp_cfrom = previous.dp_cfrom; d.dp_cgen = previous.dp_cgen;
+            d.dp_clast = previous.dp_clast; d.dp_chave = previous.dp_chave;
             d.dp_detached = FALSE;
             d.classname = "door_pred";
             d.solid = d.dp_retire_t ? SOLID_NOT : SOLID_BSP;
@@ -445,6 +566,16 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         setorigin(d, d.dn_org);     // solid where the server has it until first drawn
     if (sf & DN_STATIC)
         DoorPred_ApplyRetirement(d);
+    if (sf & DN_FIRES) {
+        if (!d.dp_chave || d.dp_clast != d.dn_collides || d.dp_cgen != d.dn_cgen) {
+            d.dp_cfrom = d.dn_cseq + 1;
+            d.dp_cgen = d.dn_cgen;
+            if (d.dp_chave)
+                PM_DoorHistoryChanged(d.dp_slot - 1, 0);
+        }
+        d.dp_clast = d.dn_collides;
+        d.dp_chave = TRUE;
+    }
     if (sf & (DN_STATIC | DN_MOTION))
         PM_DoorFlightChanged();
 }
@@ -542,7 +673,7 @@ void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
             d.dp_trace_moved = TRUE;
             float live = DoorPred_AliveAt(d, t);
             if (dp_move_scope)
-                live = (PM_DoorMoveAlive(d, t) && d.dn_collides);
+                live = (PM_DoorMoveAlive(d, t) && DoorPred_Collides(d));
             d.solid = live ? SOLID_BSP : SOLID_NOT;
             setorigin(d, at);
             continue;
@@ -578,52 +709,21 @@ void DoorPred_RestoreAfterTrace() {
     }
 }
 
-static float dp_move_selected[DP_MAX], dp_move_solid[DP_MAX];
-
-// Which doors the move can meet: those this player collides with (movement
-// dimensions, independent of trigger and brush-touch permission).  The
-// server's move traces the world with no candidate list, so there is no
-// distance cutoff here either; native PM's 256-unit box was its own.
-static void DoorPred_SelectMove() {
-    for (int i = 0; i < DP_MAX; i++) {
-        entity d = dp_door[i];
-        if (d)
-            dp_move_selected[i] = d.dn_collides;
-    }
-}
-
-// The doors as the move's physents: the ones this player collides with, at
-// the command's time, the rest not solid, for the duration of one move.  The
-// move's own nudge and slide then meet them as the server's do.  Not nested
-// with the trace scopes above.
+// The doors as the move's physents, for the duration of one move: at the
+// command's time, solid where this player's movement collides with them (the
+// movement dimensions, independent of trigger and brush-touch permission) and
+// not solid otherwise.  The server's move traces the world with no candidate
+// list, so there is no distance cutoff here either.  The move's own nudge and
+// slide then meet them as the server's do.  Not nested with the trace scopes
+// above.
 void DoorPred_BeginMove(entity ent, float t) {
     dp_move_scope = TRUE;
-    DoorPred_SelectMove();
-    for (int i = 0; i < DP_MAX; i++) {
-        entity d = dp_door[i];
-        if (!d)
-            continue;
-        dp_move_solid[i] = d.solid;
-        if (!dp_move_selected[i] && d.solid != SOLID_NOT) {
-            d.solid = SOLID_NOT;
-            setorigin(d, d.origin);
-        }
-    }
     DoorPred_MoveForTrace(t);
 }
 
 void DoorPred_EndMove() {
     dp_move_scope = FALSE;
     DoorPred_RestoreAfterTrace();
-    for (int i = 0; i < DP_MAX; i++) {
-        entity d = dp_door[i];
-        if (!d)
-            continue;
-        if (d.solid != dp_move_solid[i]) {
-            d.solid = dp_move_solid[i];
-            setorigin(d, d.origin);
-        }
-    }
 }
 
 float dp_debug_seq;     // the command the debug lines are about, 0 for none

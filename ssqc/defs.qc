@@ -61,6 +61,9 @@ void DoorNet_Changed();            // doorpred.qc
 void DoorNet_LegStart();
 void DoorNet_Blocked();
 void DoorNet_Frame();
+void DoorNet_Retire(entity d);
+void DoorNet_ClearRetirements(entity p);
+void DoorNet_ClearCollisions(entity p);
 void (entity p) Sentry_CheckAimStat;   // sentry.qc
 void PMQC_ServerVars();                 // playermove.qc
 void PMQC_Status(entity to);

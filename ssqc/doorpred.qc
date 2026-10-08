@@ -179,6 +179,8 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
         n.dn_push_maxs = viewer.maxs;
     }
 
+    n.dn_cseq = viewer.cmd_sequence;
+    n.dn_cgen = viewer.spawn_gen;
     n.dn_fires = DoorNet_TouchAllowed(f, viewer);
     n.dn_collides = DoorNet_Collides(d, viewer);
     n.dn_touches = DoorNet_BrushTouches(d, viewer);
@@ -403,5 +405,45 @@ void DoorNet_ConsumeRetirements() {
             DoorNet_SendRetirement(n->serial, n->tref, self.cmd_sequence, self.spawn_gen);
         memfree(n);
         n = next;
+    }
+}
+
+void DoorNet_ClearCollisions(entity p) {
+    DN_Collision* n = p.dn_collisions;
+    p.dn_collisions = 0;
+    while (n) {
+        DN_Collision* next = n->next;
+        memfree(n);
+        n = next;
+    }
+}
+
+// Sample the predicate actually used by this real command, after PreThink.
+// Snapshots can announce a policy that changed only after an earlier move.
+void DoorNet_RecordCollisions() {
+    if (self.classname != "player" ||
+        (!self.dn_streamed_doors && !DoorNet_Wanted(self)))
+        return;
+    for (entity c = find(world, classname, "door_net"); c;
+         c = find(c, classname, "door_net")) {
+        if (!DoorNet_Valid(c))
+            continue;
+        DN_Collision* n = self.dn_collisions;
+        while (n && n->serial != c.dn_serial)
+            n = n->next;
+        if (!n) {
+            n = memalloc(sizeof(DN_Collision));
+            n->serial = c.dn_serial;
+            n->gen = -1;
+            n->next = self.dn_collisions;
+            self.dn_collisions = n;
+        }
+        float collides = DoorNet_Collides(c.dn_door, self);
+        if (n->gen == self.spawn_gen && n->collides == collides)
+            continue;
+        n->gen = self.spawn_gen;
+        n->collides = collides;
+        DoorNet_SendCollision(n->serial, self.cmd_sequence, n->gen,
+                              RealTime(), collides);
     }
 }

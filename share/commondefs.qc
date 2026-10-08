@@ -279,6 +279,7 @@ float RJ_On();
 #define MSG_PM_SENTRY_HIT   42
 #define MSG_PM_DOOR_PUSH    43
 #define MSG_PM_DOOR_RETIRE  44
+#define MSG_PM_DOOR_COLLIDE 45
 
 // What happened to a player during one command, as each side saw it.  The
 // client records its own while predicting; the server records its own and

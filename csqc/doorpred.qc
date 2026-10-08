@@ -113,14 +113,26 @@ static DP_HeldSpan* DoorPred_HeldAt(int slot, float t) {
     return 0;
 }
 
-static DN_Motion* DoorPred_MotionAt(int slot, float t);
+typedef struct {
+    float start, end, end_sample;
+    float stopped, stop_state;
+    vector stop;
+    DN_Motion motion;
+} DP_MotionSpan;
+
+static DP_MotionSpan* DoorPred_MotionAt(int slot, float t);
 static vector DoorPred_ServerPos(int slot, entity d, float t, float close_at) {
-    DP_HeldSpan* h = DoorPred_HeldAt(slot, t);
-    if (h)
-        return h->org;
-    DN_Motion* m = DoorPred_MotionAt(slot, t);
-    if (m)
-        return DoorNet_MotionPos(d, m, t, DoorNet_MotionClose(d, m));
+    DP_HeldSpan* held = DoorPred_HeldAt(slot, t);
+    if (held)
+        return held->org;
+    DP_MotionSpan* h = DoorPred_MotionAt(slot, t);
+    if (h) {
+        DN_Motion* m = &h->motion;
+        vector at = DoorNet_MotionPos(d, m, t, DoorNet_MotionClose(d, m));
+        if (h->stopped && (at - h->stop) * (m->dest - m->from) > 0)
+            return h->stop;
+        return at;
+    }
     return DoorNet_ServerPos(d, t, close_at);
 }
 
@@ -138,10 +150,6 @@ static void DoorPred_ClearHeld(int slot) {
 // snapshots of the same episode update its reference, rather than consuming
 // another history slot on every pusher frame.
 const int DP_MOTIONS = 64;
-typedef struct {
-    float start, end, end_sample;
-    DN_Motion motion;
-} DP_MotionSpan;
 static DP_MotionSpan* dp_motion[DP_MAX];
 static int dp_motion_head[DP_MAX], dp_motion_count[DP_MAX];
 
@@ -194,6 +202,22 @@ static void DoorPred_RecordMotion(entity d) {
             } else {
                 prev->end = max(prev->start, start);
                 prev->end_sample = FALSE;
+                // A reversal starts at the rolled-back Native pose. The old
+                // leg cannot continue past it before the new leg's first move.
+                if (m->state != d.dn_state &&
+                    (m->state == STATE_UP || m->state == STATE_DOWN) &&
+                    (d.dn_state == STATE_UP || d.dn_state == STATE_DOWN)) {
+                    vector leg = m->dest - m->from, dir = normalize(leg);
+                    float length = vlen(leg), distance = (d.dn_from - m->from) * dir;
+                    if (length > 0 && distance >= 0 && distance <= length &&
+                        vlen(d.dn_from - m->from - dir * distance) < .001) {
+                        prev->stop = d.dn_from;
+                        prev->stop_state = d.dn_state;
+                        prev->stopped = TRUE;
+                        PM_DoorHistoryChanged(slot, m->tref - m->elapsed +
+                            (m->elapsed + m->rem) * distance / length);
+                    }
+                }
             }
         }
     }
@@ -201,6 +225,7 @@ static void DoorPred_RecordMotion(entity d) {
     h->start = start;
     h->end = d.dn_tref;
     h->end_sample = FALSE;
+    h->stopped = FALSE;
     DoorNet_LoadMotion(d, &h->motion);
     dp_motion_head[slot] = head + 1;
     dp_motion_count[slot] = min(dp_motion_count[slot] + 1, DP_MOTIONS);
@@ -210,7 +235,7 @@ static void DoorPred_RecordMotion(entity d) {
         PM_DoorHistoryChanged(slot, start);
 }
 
-static DN_Motion* DoorPred_MotionAt(int slot, float t) {
+static DP_MotionSpan* DoorPred_MotionAt(int slot, float t) {
     DP_MotionSpan* spans = dp_motion[slot];
     int head = dp_motion_head[slot];
     // The active episode still uses the latest entity, including its local
@@ -219,7 +244,7 @@ static DN_Motion* DoorPred_MotionAt(int slot, float t) {
         DP_MotionSpan* h = &spans[(head - 1 - k) & 63];
         if (!h->motion.held && t >= h->start &&
             (t < h->end || (h->end_sample && t == h->end)))
-            return &h->motion;
+            return h;
     }
     return 0;
 }
@@ -333,12 +358,19 @@ vector DoorPred_Pos(float i, entity d, float t) {
 static float DoorPred_Phase(float i, entity d, float t) {
     float pt = dp_pred_t[i];
     if (!pt || t < pt) {
-        DP_HeldSpan* h = DoorPred_HeldAt(i, t);
-        if (h)
-            return h->state;
-        DN_Motion* m = DoorPred_MotionAt(i, t);
-        if (m)
+        DP_HeldSpan* held = DoorPred_HeldAt(i, t);
+        if (held)
+            return held->state;
+        DP_MotionSpan* h = DoorPred_MotionAt(i, t);
+        if (h) {
+            DN_Motion* m = &h->motion;
+            if (h->stopped) {
+                vector at = DoorNet_MotionPos(d, m, t, DoorNet_MotionClose(d, m));
+                if ((at - h->stop) * (m->dest - m->from) > 0)
+                    return h->stop_state;
+            }
             return DoorNet_MotionPhase(d, m, t, DoorNet_MotionClose(d, m));
+        }
         return DoorNet_ServerPhase(d, t, DoorPred_CloseAt(i, d));
     }
 

@@ -148,7 +148,8 @@ static void DoorPred_ClearHeld(int slot) {
 // Keep completed motion episodes as well as confirmed holds. A later leg
 // cannot describe earlier movement in the opposite direction. Repeated
 // snapshots of the same episode update its reference, rather than consuming
-// another history slot on every pusher frame.
+// another history slot on every pusher frame. Initial stationary snapshots
+// also describe older queries once a later motion has replaced the entity.
 const int DP_MOTIONS = 64;
 static DP_MotionSpan* dp_motion[DP_MAX];
 static int dp_motion_head[DP_MAX], dp_motion_count[DP_MAX];
@@ -157,8 +158,6 @@ static void DoorPred_RecordMotion(entity d) {
     int slot = (int)d.dp_slot - 1;
     DP_MotionSpan* spans = dp_motion[slot];
     if (!spans) {
-        if (d.dn_state != STATE_UP && d.dn_state != STATE_DOWN)
-            return;
         spans = memalloc(sizeof(DP_MotionSpan) * DP_MOTIONS);
         dp_motion[slot] = spans;
     }
@@ -174,7 +173,7 @@ static void DoorPred_RecordMotion(entity d) {
         float same_leg = (m->state == d.dn_state && m->from == d.dn_from &&
                           m->dest == d.dn_dest);
         float continuous = TRUE;
-        if (same_leg && !m->held) {
+        if (same_leg && !m->held && (m->state == STATE_UP || m->state == STATE_DOWN)) {
             float ref = d.dn_held ? d.dn_hold_t : d.dn_tref;
             float elapsed = m->elapsed + ref - m->tref;
             continuous = (fabs(elapsed - d.dn_elapsed) < .0001 &&

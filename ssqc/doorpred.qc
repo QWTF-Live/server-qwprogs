@@ -122,8 +122,9 @@ static float DoorNet_TouchAllowed(entity field, entity viewer) {
     return Activated(field, viewer);
 }
 
-// The motion as of now: SendEntity runs as the snapshot is built, after the
-// frame's pusher physics, so `time` is the frame the door's origin belongs to.
+// A snapshot can be built between physical frames, after a player command.
+// The linked pose and local pusher clock still belong to the last completed
+// frame, whose boundary StartFrame captured before its physics ran.
 static void DoorNet_Capture(entity n, entity d, entity viewer) {
     entity f = d.owner.trigger_field;
 
@@ -142,7 +143,7 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
     n.dn_fmin = f.absmin;
     n.dn_fmax = f.absmax;
 
-    n.dn_tref = time;
+    n.dn_tref = dn_frame_end;
     n.dn_state = d.state;
     n.dn_org = d.origin;
     n.dn_held = FALSE;
@@ -161,7 +162,7 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
     }
     n.dn_close = 0;
     if (d.state == STATE_TOP && d.think == door_go_down && d.nextthink > d.ltime)
-        n.dn_close = time + d.nextthink - d.ltime;
+        n.dn_close = n.dn_tref + d.nextthink - d.ltime;
     n.dn_fieldready = f.attack_finished;
 
     n.dn_push_seq = n.dn_push_gen = 0;

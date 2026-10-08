@@ -582,6 +582,14 @@ static vector PM_RidePos(float t) {
 
 static float cache_invalidated;
 
+void PM_DoorHistoryChanged(int slot, float from) {
+    // An unacknowledged touch has its own forecast. Its estimated world time
+    // can overlap an older server hold; that history does not replace it.
+    if (pm_c.dp_t[slot] && from >= pm_c.dp_t[slot])
+        return;
+    cache_invalidated = TRUE;
+}
+
 typedef struct {
     float seq, spawn_gen, tref;
     float onground, kind;  // 0 pending, 1 consumed, 2 retired by a sequence gap

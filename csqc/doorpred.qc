@@ -46,13 +46,200 @@ float dp_view_cmd;              // command clock the view is drawn at (pmove.qc)
 // DoorPred_BeginMove makes the ones a player cannot collide with non-solid
 // for the move instead.  1 is what the engine's networked entities count as,
 // so not that.
-const float DP_DIM = 2;      // shared with the move in pmove.qc
+static const float DP_DIM = 2;
+
+// A later leg cannot reconstruct a previous hold. Keep the spans Native
+// actually confirmed, without extending a hold through an unseen release.
+// Only a held pose is constant between its start and the received reference;
+// motion has its own episodes below, and what neither covers is read from
+// the current schedule.
+const int DP_HOLDS = 64;
+typedef struct {
+    float epoch, start, end, state;
+    vector org;
+} DP_HeldSpan;
+static DP_HeldSpan* dp_holds[DP_MAX];
+static int dp_hold_head[DP_MAX], dp_hold_count[DP_MAX];
+void PM_DoorHistoryChanged(int slot, float from);
+
+static void DoorPred_RecordHeld(entity d) {
+    if (!d.dn_held)
+        return;
+    int slot = (int)d.dp_slot - 1;
+    float epoch = d.dn_hold_t, end = d.dn_tref, state = d.dn_state;
+    vector org = d.dn_org;
+    int head = dp_hold_head[slot];
+    DP_HeldSpan* spans = dp_holds[slot];
+    if (!spans) {
+        spans = memalloc(sizeof(DP_HeldSpan) * DP_HOLDS);
+        dp_holds[slot] = spans;
+    }
+    float start = epoch;
+    if (dp_hold_count[slot]) {
+        DP_HeldSpan* prev = &spans[(head - 1) & 63];
+        if (prev->epoch == epoch) {
+            if (prev->org == org && prev->state == state) {
+                if (end > prev->end) {
+                    float from = prev->end;
+                    prev->end = end;
+                    PM_DoorHistoryChanged(slot, from);
+                }
+                return;
+            }
+            // An external change in the same hold does not rewrite a pose
+            // already observed; the new one is only known at this snapshot.
+            start = end;
+        }
+    }
+    DP_HeldSpan* h = &spans[head & 63];
+    h->epoch = epoch;
+    h->start = start;
+    h->end = end;
+    h->state = state;
+    h->org = org;
+    dp_hold_head[slot] = head + 1;
+    dp_hold_count[slot] = min(dp_hold_count[slot] + 1, DP_HOLDS);
+    PM_DoorHistoryChanged(slot, start);
+}
+
+static DP_HeldSpan* DoorPred_HeldAt(int slot, float t) {
+    DP_HeldSpan* spans = dp_holds[slot];
+    int head = dp_hold_head[slot];
+    for (int k = 0; k < dp_hold_count[slot]; k++) {
+        DP_HeldSpan* h = &spans[(head - 1 - k) & 63];
+        if (t >= h->start && t <= h->end)
+            return h;
+    }
+    return 0;
+}
+
+static DN_Motion* DoorPred_MotionAt(int slot, float t);
+static vector DoorPred_ServerPos(int slot, entity d, float t, float close_at) {
+    DP_HeldSpan* h = DoorPred_HeldAt(slot, t);
+    if (h)
+        return h->org;
+    DN_Motion* m = DoorPred_MotionAt(slot, t);
+    if (m)
+        return DoorNet_MotionPos(d, m, t, DoorNet_MotionClose(d, m));
+    return DoorNet_ServerPos(d, t, close_at);
+}
+
+static void DoorPred_ClearHeld(int slot) {
+    if (dp_hold_count[slot])
+        PM_DoorHistoryChanged(slot, 0);
+    if (dp_holds[slot])
+        memfree(dp_holds[slot]);
+    dp_holds[slot] = 0;
+    dp_hold_head[slot] = dp_hold_count[slot] = 0;
+}
+
+// Keep completed motion episodes as well as confirmed holds. A later leg
+// cannot describe earlier movement in the opposite direction. Repeated
+// snapshots of the same episode update its reference, rather than consuming
+// another history slot on every pusher frame.
+const int DP_MOTIONS = 64;
+typedef struct {
+    float start, end, end_sample;
+    DN_Motion motion;
+} DP_MotionSpan;
+static DP_MotionSpan* dp_motion[DP_MAX];
+static int dp_motion_head[DP_MAX], dp_motion_count[DP_MAX];
+
+static void DoorPred_RecordMotion(entity d) {
+    int slot = (int)d.dp_slot - 1;
+    DP_MotionSpan* spans = dp_motion[slot];
+    if (!spans) {
+        if (d.dn_state != STATE_UP && d.dn_state != STATE_DOWN)
+            return;
+        spans = memalloc(sizeof(DP_MotionSpan) * DP_MOTIONS);
+        dp_motion[slot] = spans;
+    }
+    int head = dp_motion_head[slot];
+    float start = d.dn_tref;
+    if (d.dn_held)
+        start = d.dn_hold_t;
+    else if (d.dn_state == STATE_UP || d.dn_state == STATE_DOWN)
+        start -= d.dn_elapsed;
+    if (dp_motion_count[slot]) {
+        DP_MotionSpan* prev = &spans[(head - 1) & 63];
+        DN_Motion* m = &prev->motion;
+        float same_leg = (m->state == d.dn_state && m->from == d.dn_from &&
+                          m->dest == d.dn_dest);
+        float continuous = TRUE;
+        if (same_leg && !m->held) {
+            float ref = d.dn_held ? d.dn_hold_t : d.dn_tref;
+            float elapsed = m->elapsed + ref - m->tref;
+            continuous = (fabs(elapsed - d.dn_elapsed) < .0001 &&
+                          elapsed <= m->elapsed + m->rem + .0001);
+        }
+        if (same_leg && continuous && m->held == d.dn_held &&
+            (!m->held || (m->hold_t == d.dn_hold_t && m->org == d.dn_org)) &&
+            fabs(m->close - d.dn_close) < SERVER_FRAME_DT * .5) {
+            DoorNet_LoadMotion(d, m);
+            prev->end = d.dn_tref;
+            return;
+        }
+        // Resumption is only confirmed at the received reference. Neither
+        // this history nor a held span invents when an unseen release ran.
+        if (same_leg && m->held && !d.dn_held)
+            start = d.dn_tref;
+        if (same_leg && !continuous && !d.dn_held)
+            start = d.dn_tref;
+        if (!m->held) {
+            if (same_leg && !continuous) {
+                // A missing block update can also interrupt this leg. Keep
+                // its last known sample; do not forecast across that gap.
+                prev->end = m->tref;
+                prev->end_sample = TRUE;
+            } else {
+                prev->end = max(prev->start, start);
+                prev->end_sample = FALSE;
+            }
+        }
+    }
+    DP_MotionSpan* h = &spans[head & 63];
+    h->start = start;
+    h->end = d.dn_tref;
+    h->end_sample = FALSE;
+    DoorNet_LoadMotion(d, &h->motion);
+    dp_motion_head[slot] = head + 1;
+    dp_motion_count[slot] = min(dp_motion_count[slot] + 1, DP_MOTIONS);
+    // The first, active episode does not replace any historical query.
+    // Invalidating it would discard an unacknowledged own-touch cache.
+    if (dp_motion_count[slot] > 1)
+        PM_DoorHistoryChanged(slot, start);
+}
+
+static DN_Motion* DoorPred_MotionAt(int slot, float t) {
+    DP_MotionSpan* spans = dp_motion[slot];
+    int head = dp_motion_head[slot];
+    // The active episode still uses the latest entity, including its local
+    // close forecast. Held episodes use only the separately confirmed spans.
+    for (int k = 1; k < dp_motion_count[slot]; k++) {
+        DP_MotionSpan* h = &spans[(head - 1 - k) & 63];
+        if (!h->motion.held && t >= h->start &&
+            (t < h->end || (h->end_sample && t == h->end)))
+            return &h->motion;
+    }
+    return 0;
+}
+
+static void DoorPred_ClearMotion(int slot) {
+    if (dp_motion_count[slot])
+        PM_DoorHistoryChanged(slot, 0);
+    if (dp_motion[slot])
+        memfree(dp_motion[slot]);
+    dp_motion[slot] = 0;
+    dp_motion_head[slot] = dp_motion_count[slot] = 0;
+}
 
 void PM_DoorPushSnapshot(entity d);
 void PM_DoorFlightChanged();
 
 void DoorPred_Removed() {
     if (self.dp_slot) {
+        DoorPred_ClearHeld(self.dp_slot - 1);
+        DoorPred_ClearMotion(self.dp_slot - 1);
         dp_door[self.dp_slot - 1] = world;
         dp_count--;
         PM_DoorFlightChanged();
@@ -77,6 +264,8 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         d.dp_slot = i + 1;
         dp_count++;
         dp_pred_t[i] = dp_pred_close[i] = dp_pred_ready[i] = 0;
+        DoorPred_ClearHeld(i);
+        DoorPred_ClearMotion(i);
         d.classname = "door_pred";
         d.solid = SOLID_BSP;
         d.movetype = MOVETYPE_NONE;    // moved by us, not by physics_mode 2
@@ -85,6 +274,14 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         d.removefunc = DoorPred_Removed;
         if (CVARF(pm_doorsdebug))
             printf("doorpred: door %.0f predicted (slot %.0f)\n", d.dn_doornum, i);
+    }
+    if (isnew) {
+        DoorPred_ClearHeld(d.dp_slot - 1);
+        DoorPred_ClearMotion(d.dp_slot - 1);
+    }
+    if (sf & DN_MOTION) {
+        DoorPred_RecordHeld(d);
+        DoorPred_RecordMotion(d);
     }
     if (sf & DN_STATIC)
         setmodelindex(d, d.dn_modelindex);
@@ -121,7 +318,7 @@ static void DoorPred_Leg(float i, entity d, __out vector start, __out float trav
 vector DoorPred_Pos(float i, entity d, float t) {
     float pt = dp_pred_t[i];
     if (!pt || t < pt)
-        return DoorNet_ServerPos(d, t, DoorPred_CloseAt(i, d));
+        return DoorPred_ServerPos(i, d, t, DoorPred_CloseAt(i, d));
 
     vector start;
     float travel, close;
@@ -135,8 +332,15 @@ vector DoorPred_Pos(float i, entity d, float t) {
 
 static float DoorPred_Phase(float i, entity d, float t) {
     float pt = dp_pred_t[i];
-    if (!pt || t < pt)
+    if (!pt || t < pt) {
+        DP_HeldSpan* h = DoorPred_HeldAt(i, t);
+        if (h)
+            return h->state;
+        DN_Motion* m = DoorPred_MotionAt(i, t);
+        if (m)
+            return DoorNet_MotionPhase(d, m, t, DoorNet_MotionClose(d, m));
         return DoorNet_ServerPhase(d, t, DoorPred_CloseAt(i, d));
+    }
 
     vector start;
     float travel, close;

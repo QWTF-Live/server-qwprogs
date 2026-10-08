@@ -60,15 +60,36 @@ float DoorNet_OnFrame(float from, float dt) {
     return from + ceil(dt / SERVER_FRAME_DT - 0.001) * SERVER_FRAME_DT;
 }
 
+// The authoritative motion fields, also retained for older client queries.
+// Load fields individually: the QC compiler cannot safely copy a whole
+// struct through a pointer.
+typedef struct {
+    float tref, state, held, hold_t, elapsed, rem, close;
+    vector org, from, dest;
+} DN_Motion;
+
+void DoorNet_LoadMotion(entity d, DN_Motion* m) {
+    m->tref = d.dn_tref;
+    m->state = d.dn_state;
+    m->held = d.dn_held;
+    m->hold_t = d.dn_hold_t;
+    m->elapsed = d.dn_elapsed;
+    m->rem = d.dn_rem;
+    m->close = d.dn_close;
+    m->org = d.dn_org;
+    m->from = d.dn_from;
+    m->dest = d.dn_dest;
+}
+
 // The close from the top that the state implies: scheduled, or the wait that
 // door_hit_top will set when a leg up arrives.
-float DoorNet_CloseAt(entity d) {
-    if (d.dn_held)
+float DoorNet_MotionClose(entity d, DN_Motion* m) {
+    if (m->held)
         return 0;
-    if (d.dn_state == STATE_TOP)
-        return d.dn_close ? DoorNet_OnFrame(d.dn_tref, d.dn_close - d.dn_tref) : 0;
-    if (d.dn_state == STATE_UP && d.dn_wait >= 0)
-        return DoorNet_OnFrame(d.dn_tref, d.dn_rem + d.dn_wait);
+    if (m->state == STATE_TOP)
+        return m->close ? DoorNet_OnFrame(m->tref, m->close - m->tref) : 0;
+    if (m->state == STATE_UP && d.dn_wait >= 0)
+        return DoorNet_OnFrame(m->tref, m->rem + d.dn_wait);
     return 0;
 }
 
@@ -78,51 +99,71 @@ vector DoorNet_Closing(entity d, float dt) {
     return d.dn_pos2 + (d.dn_pos1 - d.dn_pos2) * bound(0, dt / travel, 1);
 }
 
-// Where the server's own motion has the door at server time t, given the close
-// from the top at close_at (0: none).  The leg is run forward or back from the
-// reference and stops at its ends. A held leg is anchored at its first block:
-// later snapshots advance world time while its origin and local clock stay put.
-static float DoorNet_MotionRef(entity d) {
-    if (d.dn_held)
-        return d.dn_hold_t;
-    return d.dn_tref;
+// The world time the leg's elapsed and remaining seconds are counted at.  A
+// held leg is anchored at its first block: later snapshots advance world time
+// while its origin and local clock stay put.
+static float DoorNet_MotionRef(DN_Motion* m) {
+    if (m->held)
+        return m->hold_t;
+    return m->tref;
 }
 
-vector DoorNet_ServerPos(entity d, float t, float close_at) {
-    float ref = DoorNet_MotionRef(d);
-    if (d.dn_held && t >= ref)
-        return d.dn_org;
+// Where the server's own motion has the door at server time t, given the close
+// from the top at close_at (0: none).  The leg is run forward or back from the
+// reference and stops at its ends.
+vector DoorNet_MotionPos(entity d, DN_Motion* m, float t, float close_at) {
+    float ref = DoorNet_MotionRef(m);
+    if (m->held && t >= ref)
+        return m->org;
     if (close_at && t > close_at)
         return DoorNet_Closing(d, t - close_at);
-    float leg = d.dn_elapsed + d.dn_rem;
+    float leg = m->elapsed + m->rem;
     if (leg <= 0)
-        return d.dn_org;
-    float f = bound(0, (d.dn_elapsed + t - ref) / leg, 1);
-    return d.dn_from + (d.dn_dest - d.dn_from) * f;
+        return m->org;
+    float f = bound(0, (m->elapsed + t - ref) / leg, 1);
+    return m->from + (m->dest - m->from) * f;
 }
 
 // What door_go_up would find at server time t, from the same state.  Before
 // the leg in hand began, the door was where that leg started from.
-float DoorNet_ServerPhase(entity d, float t, float close_at) {
-    float ref = DoorNet_MotionRef(d);
-    if (d.dn_held && t >= ref)
-        return d.dn_state;
+float DoorNet_MotionPhase(entity d, DN_Motion* m, float t, float close_at) {
+    float ref = DoorNet_MotionRef(m);
+    if (m->held && t >= ref)
+        return m->state;
     if (close_at && t > close_at) {
         float travel = max(vlen(d.dn_pos1 - d.dn_pos2) / d.dn_speed, 0.03);
         return t < close_at + travel ? STATE_DOWN : STATE_BOTTOM;
     }
-    float start = ref - d.dn_elapsed, end = ref + d.dn_rem;
-    if (d.dn_state == STATE_UP) {
+    float start = ref - m->elapsed, end = ref + m->rem;
+    if (m->state == STATE_UP) {
         if (t < start)
             return STATE_BOTTOM;
         return t < end ? STATE_UP : STATE_TOP;
     }
-    if (d.dn_state == STATE_DOWN) {
+    if (m->state == STATE_DOWN) {
         if (t < start)
             return STATE_TOP;
         return t < end ? STATE_DOWN : STATE_BOTTOM;
     }
-    return d.dn_state;
+    return m->state;
+}
+
+float DoorNet_CloseAt(entity d) {
+    DN_Motion m;
+    DoorNet_LoadMotion(d, &m);
+    return DoorNet_MotionClose(d, &m);
+}
+
+vector DoorNet_ServerPos(entity d, float t, float close_at) {
+    DN_Motion m;
+    DoorNet_LoadMotion(d, &m);
+    return DoorNet_MotionPos(d, &m, t, close_at);
+}
+
+float DoorNet_ServerPhase(entity d, float t, float close_at) {
+    DN_Motion m;
+    DoorNet_LoadMotion(d, &m);
+    return DoorNet_MotionPhase(d, &m, t, close_at);
 }
 
 // One body for both directions, as the predict state and projectiles are.

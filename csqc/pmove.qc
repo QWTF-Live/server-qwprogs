@@ -3741,7 +3741,9 @@ float PM_DoorMoveAlive(entity d, float t) {
         return pm.seq < d.dp_retire_seq;
     if (d.dp_retire_t)
         return t < d.dp_retire_t;
-    return !d.dp_detached;
+    // Removal can arrive before its reliable command boundary. The last
+    // motion snapshot still proves that the brush existed through tref.
+    return !d.dp_detached || t <= d.dn_tref;
 }
 
 static float PM_DoorProjectileNeeded(entity e, float until) {

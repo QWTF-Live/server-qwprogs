@@ -2382,13 +2382,8 @@ static void RunDeadMovement(float endframe) {
         float door_t = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
         // PlayerDeathThink, from PreThink once per command: a grounded corpse
         // past the dying animation slows.
-        if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND)) {
-            float speed = vlen(ent.velocity);
-            if (speed <= 20)
-                ent.velocity = '0 0 0';
-            else
-                ent.velocity *= (speed - 20) / speed;
-        }
+        if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
+            Corpse_Slow(ent);
         DoorPred_BeginCommand();
         RunDeadPhysicsStep(floor(duration * 1000 + 0.5), door_t);
         input_timelength = duration;

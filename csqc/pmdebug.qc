@@ -305,7 +305,8 @@ void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float o
     // is where the fault is; the frames after it are carrying it.
     PMD_Entry* before = PMD_EntryFor(seq - 1);
     float onset = FALSE;
-    if (before->used && before->seq == seq - 1 && before->matched) {
+    if (before->used && before->seq == seq - 1 && before->matched &&
+        before->spawn_gen == spawn_gen) {
         if (fabs(pos - before->sv_dpos) > CVARF(fopmd_posstep) ||
             fabs(vel_d - before->sv_dvel) > CVARF(fopmd_velstep))
             onset = TRUE;

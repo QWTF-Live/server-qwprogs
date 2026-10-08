@@ -15,6 +15,7 @@
 .entity dn_door;        // a companion: its door
 .vector dn_legfrom;     // a door: where the leg it is on started
 .float dn_stalled, dn_block_ltime; // a block holds its local clock until it moves
+.float dn_block_world;  // a door: world time the hold it is in began
 .float dn_pending_seq, dn_pending_gen; // a player: next command to consume the push
 .float dn_pending_onground;
 .vector dn_pending_push;
@@ -144,6 +145,7 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
     n.dn_held = FALSE;
     if (d.dn_stalled && d.ltime <= d.dn_block_ltime)
         n.dn_held = TRUE;
+    n.dn_hold_t = d.dn_block_world;
     float speed = vlen(d.velocity);
     if (speed > 0 && d.think == SUB_CalcMoveDone && d.nextthink > d.ltime) {
         n.dn_from = d.dn_legfrom;
@@ -202,8 +204,10 @@ void DoorNet_LegStart() {
 }
 
 void DoorNet_Blocked() {
-    if (!self.dn_stalled || self.ltime > self.dn_block_ltime)
+    if (!self.dn_stalled || self.ltime > self.dn_block_ltime) {
+        self.dn_block_world = time;
         DoorNet_Changed();
+    }
     self.dn_stalled = TRUE;
     self.dn_block_ltime = self.ltime;
 }

@@ -19,7 +19,7 @@ enumflags {
     DN_STATIC,  // model, bounds, travel, the trigger field
     DN_MOTION,  // where it is and the leg it is on, at a server time
     DN_FIRES,   // per-viewer trigger, movement and brush-touch eligibility
-    DN_HELD,    // motion modifier: blocked on its current leg, no extra payload
+    DN_HELD,    // motion modifier: blocked on its current leg, with hold start
     DN_PUSH,    // motion modifier: this viewer's pending native door impulse
 };
 const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
@@ -42,6 +42,7 @@ enumflags { DNP_FIRES, DNP_COLLIDES, DNP_TOUCHES };
 .float dn_close;                // a door at the top: server time it starts down, 0 if never
 .float dn_fieldready;           // server time the field will fire again (its debounce)
 .float dn_held;                 // a native block stopped its clock on this leg
+.float dn_hold_t;               // world time the current hold began
 .float dn_push_seq, dn_push_gen, dn_push_onground;
 .vector dn_push;                // accumulated native impulse before dn_push_seq
 .vector dn_push_mins, dn_push_maxs;  // current native hull at the notification
@@ -79,29 +80,38 @@ vector DoorNet_Closing(entity d, float dt) {
 
 // Where the server's own motion has the door at server time t, given the close
 // from the top at close_at (0: none).  The leg is run forward or back from the
-// reference and stops at its ends.
+// reference and stops at its ends. A held leg is anchored at its first block:
+// later snapshots advance world time while its origin and local clock stay put.
+static float DoorNet_MotionRef(entity d) {
+    if (d.dn_held)
+        return d.dn_hold_t;
+    return d.dn_tref;
+}
+
 vector DoorNet_ServerPos(entity d, float t, float close_at) {
-    if (d.dn_held && t >= d.dn_tref)
+    float ref = DoorNet_MotionRef(d);
+    if (d.dn_held && t >= ref)
         return d.dn_org;
     if (close_at && t > close_at)
         return DoorNet_Closing(d, t - close_at);
     float leg = d.dn_elapsed + d.dn_rem;
     if (leg <= 0)
         return d.dn_org;
-    float f = bound(0, (d.dn_elapsed + t - d.dn_tref) / leg, 1);
+    float f = bound(0, (d.dn_elapsed + t - ref) / leg, 1);
     return d.dn_from + (d.dn_dest - d.dn_from) * f;
 }
 
 // What door_go_up would find at server time t, from the same state.  Before
 // the leg in hand began, the door was where that leg started from.
 float DoorNet_ServerPhase(entity d, float t, float close_at) {
-    if (d.dn_held && t >= d.dn_tref)
+    float ref = DoorNet_MotionRef(d);
+    if (d.dn_held && t >= ref)
         return d.dn_state;
     if (close_at && t > close_at) {
         float travel = max(vlen(d.dn_pos1 - d.dn_pos2) / d.dn_speed, 0.03);
         return t < close_at + travel ? STATE_DOWN : STATE_BOTTOM;
     }
-    float start = d.dn_tref - d.dn_elapsed, end = d.dn_tref + d.dn_rem;
+    float start = ref - d.dn_elapsed, end = ref + d.dn_rem;
     if (d.dn_state == STATE_UP) {
         if (t < start)
             return STATE_BOTTOM;
@@ -158,6 +168,12 @@ void EntUpdate_Door(float isnew) {
         self.dn_held = (sf & DN_HELD) != 0;
 #endif
         DCOMM(Float, dn_tref);
+#ifdef CSQC
+        self.dn_hold_t = 0;
+#endif
+        if (sf & DN_HELD) {
+            DCOMM(Float, dn_hold_t);
+        }
         DCOMM(Byte, dn_state);
         DCOMMV(dn_org);
         DCOMMV(dn_from);

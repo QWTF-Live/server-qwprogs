@@ -16,7 +16,7 @@ static struct PMS_Data {
     float flags, pmove_flags;
     float maxvelocity;
     float seq, server_seq;
-    float interp_t;
+    float interp_t, clock_skew;
     // Concussion advances with this movement lineage, including cached and
     // error replays. The weapon predictor's scratch state is restored later.
     ConcState conc_state;
@@ -52,7 +52,7 @@ static struct {
     PMS_Data* active_pmsd;
 
     float seq, server_seq;
-    float interp_t;
+    float interp_t, clock_skew;
     ConcState conc_state;
     int conc_prng;
     float conc_tfstate, conc_cap_time;
@@ -450,6 +450,7 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     pmsd->seq = pm.seq;
     pmsd->server_seq = pm.server_seq;
     pmsd->interp_t = pm.interp_t;
+    pmsd->clock_skew = pm.clock_skew;
     pmsd->conc_state.next = pm.conc_state.next;
     pmsd->conc_state.mag = pm.conc_state.mag;
     pmsd->conc_state.next_push = pm.conc_state.next_push;
@@ -491,6 +492,7 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     pm.seq = pmsd->seq;
     pm.server_seq = pmsd->server_seq;
     pm.interp_t = pmsd->interp_t;
+    pm.clock_skew = pmsd->clock_skew;
     // fteqcc 2023-01-15 drops the member offset when loading a nested
     // struct through a pointer. Scalar member loads retain it correctly.
     pm.conc_state.next = pmsd->conc_state.next;
@@ -2231,15 +2233,14 @@ static void RunPlayerPhysicsStep(float msec, float door_t, vector ride_shift) {
     }
 }
 
-static void RunPlayerPhysics(float command_step = 0, vector ride_shift = '0 0 0') {
+static void RunPlayerPhysics(float command_step, vector ride_shift = '0 0 0') {
     entity ent = pm.ent;
 
     PM_LimitVelocity();
     pm.last_vel_z = ent.velocity_z;
     // PreThink uses world time, before PostThink warps onto the command clock;
     // it runs once per command, whatever halves the move is cut into.
-    float world_time = pm.interp_t + (command_step ? command_step : input_timelength) -
-                       pstate_server.pmove.cmd_clock_skew;
+    float world_time = pm.interp_t + command_step - pm.clock_skew;
     // STAT_PAUSED also carries native ceasefire, which clears velocity in
     // PreThink while commands and their late concussion launches still run.
     float paused = !game_state.is_spectator &&
@@ -2261,6 +2262,9 @@ static float PM_CommandStep() {
     if (pstate_server.pmove.cmd_clock_fix_seq &&
         pm.seq == pstate_server.pmove.cmd_clock_fix_seq)
         fix = pstate_server.pmove.cmd_clock_fix;
+    // A correction changes the command clock, not elapsed world time. Carry
+    // its offset in this lineage too, including cached and prior-state replays.
+    pm.clock_skew += fix;
     return Predict_CommandClockEnd(pm.interp_t, input_timelength, fix) - pm.interp_t;
 }
 
@@ -2291,7 +2295,7 @@ static void RunFrozenMovement(float endframe) {
             break;
         PM_RecordViewBase();
         float step = PM_CommandStep();
-        float world_time = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
+        float world_time = pm.interp_t + step - pm.clock_skew;
         PM_LimitVelocity();
         // Alive feigned PreThink still runs with MOVETYPE_NONE. Death keeps
         // the feign bit, but PlayerDeathThink returns before the water action
@@ -2402,7 +2406,7 @@ static void RunDeadMovement(float endframe) {
             dp_debug_seq = pm.seq;
             dp_debug_last = pm.seq;
         }
-        float door_t = pm.interp_t + step - pstate_server.pmove.cmd_clock_skew;
+        float door_t = pm.interp_t + step - pm.clock_skew;
         // PlayerDeathThink, from PreThink once per command: a grounded corpse
         // past the dying animation slows.
         if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
@@ -2860,7 +2864,7 @@ static const float kLerpTeleport = 100;  // inter-sample jump treated as discont
 static struct {
     float t[3];
     vector o[3];
-    float c[3];     // the command clock each sample was predicted to
+    float w[3];     // the world clock each sample was predicted to
     float last_seq, lat, newframe, valid;
     float maxlat;   // latency ceiling
 } lm;
@@ -2886,7 +2890,7 @@ static void PM_LerpSample() {
 
     lm.t[2] = lm.t[1]; lm.t[1] = lm.t[0]; lm.t[0] = cltime;
     lm.o[2] = lm.o[1]; lm.o[1] = lm.o[0]; lm.o[0] = o;
-    lm.c[2] = lm.c[1]; lm.c[1] = lm.c[0]; lm.c[0] = pm.interp_t;
+    lm.w[2] = lm.w[1]; lm.w[1] = lm.w[0]; lm.w[0] = pm.interp_t - pm.clock_skew;
 
     lm.last_seq = seq;
     lm.maxlat = kLerpMaxLat;
@@ -3080,12 +3084,12 @@ static vector PM_LerpEye(vector fallback) {
     if (simtime > lm.t[1]) { from = 1; to = 0; }
 
     if (lm.t[to] == lm.t[from]) {
-        dp_view_cmd = lm.c[to];
+        dp_view_time = lm.w[to];
         return lm.o[to];
     }
 
     float frac = min(max((simtime - lm.t[from]) / (lm.t[to] - lm.t[from]), 0), 1);
-    dp_view_cmd = lm.c[from] + (lm.c[to] - lm.c[from]) * frac;   // doors are drawn on the eye's clock
+    dp_view_time = lm.w[from] + (lm.w[to] - lm.w[from]) * frac;   // doors are drawn on the eye's clock
     return lm.o[from] + (lm.o[to] - lm.o[from]) * frac;
 }
 
@@ -3107,7 +3111,7 @@ static void PM_UpdateLocalMovement() {
     }
 
     vector org = pm.ent.origin;
-    dp_view_cmd = pm.interp_t;  // the eye below may lerp it back
+    dp_view_time = pm.interp_t - pm.clock_skew;  // the eye below may lerp it back
     if (CVARF(fopm_lerpmove))
         org = PM_LerpEye(org);
 
@@ -3284,6 +3288,7 @@ void PM_ServerUpdate() {
     pm.server_seq = pstate_server.seq;
     pm.seq = pm.server_seq + 1;  // server state includes move
     pm.interp_t = pstate_server.server_time;
+    pm.clock_skew = pstate_server.pmove.cmd_clock_skew;
     pm.conc_state = pstate_server.conc_state;
     pm.conc_prng = pstate_server.prng_base[PRNG_CONC];
     pm.conc_tfstate = pstate_server.tfstate & (TFSTATE_CONC | TFSTATE_CONC_CAP);

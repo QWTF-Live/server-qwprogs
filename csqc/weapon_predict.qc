@@ -2065,7 +2065,7 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   proj.s_velocity = proj.velocity;
   proj.fire_cmd_time = pstate_pred.server_time;   // the fire frame's command clock, equal to the server's
   if (PM_Enabled() && tf_config.cmd_time && stamp_anchor > 0)
-      proj.phys_door_fire_time = proj.fire_cmd_time - pstate_server.pmove.cmd_clock_skew;
+      proj.phys_door_fire_time = proj.fire_cmd_time - pstate_pred.pmove.cmd_clock_skew;
   Phys_Init(proj, proj.starttime - sdt2, static_dt - sdt2, PHYSF_CONSUME_ALL);
 
   {
@@ -2844,6 +2844,7 @@ static void WP_UpdatePredict() {
             pframe == pstate_server.pmove.cmd_clock_fix_seq)
             clock_fix = pstate_server.pmove.cmd_clock_fix;
         pstate_pred.server_time = Predict_CommandClockEnd(pstate_pred.server_time, chain_len, clock_fix);
+        pstate_pred.pmove.cmd_clock_skew += clock_fix;
         pstate_pred.pmove.cmd_servertime += chain_len;
         if (pframe == eframe && pframe < rj_cmd_trace_until_seq)
             rj_trace("C: pf seq=%i pt=%.4f echo=%.4f scf=%.0f len=%.2fms\n", pframe, pstate_pred.server_time, pstate_server.server_time, servercommandframe, input_timelength * 1000);

@@ -39,7 +39,7 @@ float dp_pred_t[DP_MAX];        // server time our touch started it up, 0 none
 float dp_pred_close[DP_MAX];    // server time our touch at the top put its close back to
 float dp_pred_ready[DP_MAX];    // server time the field fires again after our touch
 
-float dp_view_cmd;              // command clock the view is drawn at (pmove.qc)
+float dp_view_time;             // world clock the view is drawn at (pmove.qc)
 
 // The dimension the doors are solid in.  Every entity hits all of them by
 // default (255), the replay body and the blast and sight traces included;
@@ -561,7 +561,7 @@ void DoorPred_AddToScene() {
         return;
     float t = time;
     if (PM_Enabled() && game_state.is_alive)
-        t = dp_view_cmd - pstate_server.pmove.cmd_clock_skew;
+        t = dp_view_time;
     float dbg = CVARF(pm_doorsdebug) > 1;
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];

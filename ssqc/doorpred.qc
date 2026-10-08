@@ -328,3 +328,17 @@ void DoorNet_Frame() {
             c.SendFlags |= DN_MOTION | DN_FIRES;
     }
 }
+
+void DoorNet_ConsumePush() {
+    if (ghost_command || !self.dn_pending_seq || self.dn_pending_seq > self.cmd_sequence)
+        return;
+    if (self.dn_pending_gen == self.spawn_gen && DoorNet_Wanted(self)) {
+        DoorNet_SendConsumedPush(self.cmd_sequence, self.dn_pending_seq,
+            self.spawn_gen, time, self.dn_pending_push,
+            (self.flags & FL_ONGROUND) != 0, self.mins, self.maxs);
+    }
+    // This accumulation belongs to the real body only, not a following ghost
+    // command or any other recovered command in this packet.
+    self.dn_pending_seq = 0;
+    self.dn_pending_push = '0 0 0';
+}

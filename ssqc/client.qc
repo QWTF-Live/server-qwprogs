@@ -2898,6 +2898,7 @@ static void PlayerMovePreThink() {
         self.velocity = '0 0 0';
 }
 
+void DoorNet_ConsumePush();
 void () PlayerPreThink = {
     // With SV_RunClientCommand defined the engine calls this from its hook
     // path, which does not write the command's sequence and stamp onto the
@@ -2910,6 +2911,7 @@ void () PlayerPreThink = {
 
     self.pm_in_command = TRUE;
     PMD_BeginCommand(self);
+    DoorNet_ConsumePush();
     CmdClock_Update();
     self.pp_vel_pre = self.velocity;   // for the pusher-stop detector
 

@@ -49,15 +49,12 @@ float dp_view_cmd;              // command clock the view is drawn at (pmove.qc)
 const float DP_DIM = 2;      // shared with the move in pmove.qc
 
 void PM_DoorPushSnapshot(entity d);
-void PM_ClearDoorPush();
 void PM_DoorFlightChanged();
 
 void DoorPred_Removed() {
     if (self.dp_slot) {
         dp_door[self.dp_slot - 1] = world;
         dp_count--;
-        if (!dp_count)
-            PM_ClearDoorPush();
         PM_DoorFlightChanged();
     }
 }

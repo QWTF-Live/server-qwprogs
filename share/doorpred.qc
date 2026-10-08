@@ -232,3 +232,51 @@ void EntUpdate_Door(float isnew) {
 #endif
 #undef DCOMM
 #undef DCOMMV
+
+// The pending snapshot can precede another pusher frame. Publish the final
+// total when Native consumes it, before that command's PreThink. A recovered
+// command normally has the pending sequence; a gap can name a later command.
+enumflags { DPC_ONGROUND, DPC_HULL, DPC_REMAP };
+#ifdef SSQC
+#define DPCOMM(_type, _name) Write##_type(MSG_MULTICAST, _name)
+void DoorNet_SendConsumedPush(float seq, float assigned, float gen, float tref,
+                              vector impulse, float ground, vector low, vector high) {
+    msg_entity = self;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_PM_DOOR_PUSH);
+    float flags = ground ? DPC_ONGROUND : 0;
+    if (low != VEC_HULL_MIN || high != VEC_HULL_MAX)
+        flags |= DPC_HULL;
+    if (assigned != seq)
+        flags |= DPC_REMAP;
+#else
+#define DPCOMM(_type, _name) _name = Read##_type()
+void PM_DoorPushConsumed(float seq, float assigned, float gen, float tref,
+                         vector impulse, float ground, vector low, vector high);
+void DoorNet_RecvConsumedPush() {
+    float seq, assigned, gen, tref, flags, ground;
+    vector impulse, low = VEC_HULL_MIN, high = VEC_HULL_MAX;
+#endif
+    DPCOMM(Float, seq);
+    DPCOMM(Float, gen);
+    DPCOMM(Float, tref);
+    DPCOMM(Byte, flags);
+#ifdef CSQC
+    assigned = seq;
+    ground = (flags & DPC_ONGROUND) != 0;
+#endif
+    if (flags & DPC_REMAP) {
+        DPCOMM(Float, assigned);
+    }
+    if (flags & DPC_HULL) {
+        DPCOMM(Float, low_x); DPCOMM(Float, low_y); DPCOMM(Float, low_z);
+        DPCOMM(Float, high_x); DPCOMM(Float, high_y); DPCOMM(Float, high_z);
+    }
+    DPCOMM(Float, impulse_x); DPCOMM(Float, impulse_y); DPCOMM(Float, impulse_z);
+#ifdef SSQC
+    multicast('0 0 0', MULTICAST_ONE_NOSPECS);
+#else
+    PM_DoorPushConsumed(seq, assigned, gen, tref, impulse, ground, low, high);
+#endif
+}
+#undef DPCOMM

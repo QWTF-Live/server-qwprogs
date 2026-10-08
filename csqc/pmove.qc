@@ -582,51 +582,66 @@ static vector PM_RidePos(float t) {
 
 static float cache_invalidated;
 
-static float pm_door_push_t, pm_door_push_seq, pm_door_push_gen;
-static float pm_door_push_onground;
-static vector pm_door_push_mins, pm_door_push_maxs;
-static vector pm_door_push;
+typedef struct {
+    float seq, spawn_gen, tref;
+    float onground, kind;  // 0 pending, 1 consumed, 2 retired by a sequence gap
+    vector impulse, mins, maxs;
+} PM_DoorPush;
+static PM_DoorPush pm_door_pushes[64];
 
-void PM_ClearDoorPush() {
-    if (pm_door_push_seq)
-        cache_invalidated = TRUE;
-    pm_door_push_t = pm_door_push_seq = pm_door_push_gen = 0;
-    pm_door_push_onground = 0;
-    pm_door_push_mins = VEC_HULL_MIN;
-    pm_door_push_maxs = VEC_HULL_MAX;
-    pm_door_push = '0 0 0';
+// Every companion carries the same per-viewer pending total. A consumed
+// notice completes it; delayed pending snapshots cannot replace that result.
+static void PM_StoreDoorPush(float seq, float gen, float tref, vector impulse,
+                             float ground, vector low, vector high, float kind) {
+    if (!seq)
+        return;
+    PM_DoorPush* p = &pm_door_pushes[(int)seq & 63];
+    if (p->seq > seq || (p->seq == seq && tref < p->tref))
+        return;
+    if (p->seq == seq && p->spawn_gen == gen && p->kind && !kind)
+        return;
+    p->tref = tref;
+    if (p->seq == seq && p->spawn_gen == gen && p->impulse == impulse &&
+        p->onground == ground && p->mins == low && p->maxs == high &&
+        (p->kind == 2) == (kind == 2)) {
+        p->kind = kind;
+        return;
+    }
+    cache_invalidated = TRUE;
+    p->seq = seq;
+    p->spawn_gen = gen;
+    p->impulse = impulse;
+    p->onground = ground;
+    p->mins = low;
+    p->maxs = high;
+    p->kind = kind;
 }
 
-// Every companion carries the same per-viewer total. Only the freshest
-// reference can replace it, including a zero once the server consumed it.
 void PM_DoorPushSnapshot(entity d) {
-    if (d.dn_tref < pm_door_push_t)
-        return;
-    pm_door_push_t = d.dn_tref;
-    if (pm_door_push_seq == d.dn_push_seq &&
-        pm_door_push_gen == d.dn_push_gen && pm_door_push == d.dn_push &&
-        pm_door_push_onground == d.dn_push_onground &&
-        pm_door_push_mins == d.dn_push_mins && pm_door_push_maxs == d.dn_push_maxs)
-        return;
-    if (pm_door_push_seq || d.dn_push_seq)
-        cache_invalidated = TRUE;
-    pm_door_push_seq = d.dn_push_seq;
-    pm_door_push_gen = d.dn_push_gen;
-    pm_door_push = d.dn_push;
-    pm_door_push_onground = d.dn_push_onground;
-    pm_door_push_mins = d.dn_push_mins;
-    pm_door_push_maxs = d.dn_push_maxs;
+    PM_StoreDoorPush(d.dn_push_seq, d.dn_push_gen, d.dn_tref, d.dn_push,
+                     d.dn_push_onground, d.dn_push_mins, d.dn_push_maxs, 0);
+}
+
+void PM_DoorPushConsumed(float seq, float assigned, float gen, float tref,
+                         vector impulse, float ground, vector low, vector high) {
+    if (assigned != seq)
+        PM_StoreDoorPush(assigned, gen, tref, '0 0 0', 0,
+                         VEC_HULL_MIN, VEC_HULL_MAX, 2);
+    PM_StoreDoorPush(seq, gen, tref, impulse, ground, low, high, 1);
 }
 
 static void PM_ApplyDoorPush(entity ent, float seq) {
-    if (seq == pm_door_push_seq &&
-        pm_door_push_gen == getstatf(STAT_SPAWN_GEN) && DoorPred_Active()) {
-        ent.velocity += pm_door_push;
-        PM_SetHull(ent, pm_door_push_mins, pm_door_push_maxs);
+    PM_DoorPush* p = &pm_door_pushes[(int)seq & 63];
+    // The push already happened to this body. Removing its door cannot
+    // retire it before the replay's movement seed covers that command.
+    if (seq == p->seq && p->kind != 2 &&
+        p->spawn_gen == getstatf(STAT_SPAWN_GEN)) {
+        ent.velocity += p->impulse;
+        PM_SetHull(ent, p->mins, p->maxs);
         // Pusher rollback can clear the floor flag after the preceding move.
         // The next PreThink must see that state before deciding to jump.
         ent.flags &= ~FL_ONGROUND;
-        if (pm_door_push_onground)
+        if (p->onground)
             ent.flags |= FL_ONGROUND;
     }
 }

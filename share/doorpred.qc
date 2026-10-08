@@ -50,6 +50,8 @@ enumflags { DNP_FIRES, DNP_COLLIDES, DNP_TOUCHES };
 
 .float dn_fires;                // this client's touch opens it
 .float dn_cseq, dn_cgen;        // last command and life preceding snapshot policy
+.int dn_solid_mask;            // native brush dimensions for non-movement traces
+.float dn_policy_t;            // world time of the published raw mask
 .float dn_collides;             // native movement dimensions include this brush
 .float dn_touches;              // native brush touch dimensions permit its callback
 
@@ -260,6 +262,8 @@ void EntUpdate_Door(float isnew) {
     if (sf & DN_FIRES) {
         DCOMM(Float, dn_cseq);
         DCOMM(Float, dn_cgen);
+        DCOMM(Int, dn_solid_mask);
+        DCOMM(Float, dn_policy_t);
 #ifdef SSQC
         float policy = (self.dn_fires ? DNP_FIRES : 0) |
                        (self.dn_collides ? DNP_COLLIDES : 0) |

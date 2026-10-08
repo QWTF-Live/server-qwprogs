@@ -181,6 +181,8 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
 
     n.dn_cseq = viewer.cmd_sequence;
     n.dn_cgen = viewer.spawn_gen;
+    n.dn_solid_mask = (int)d.dimension_solid;
+    n.dn_policy_t = RealTime();
     n.dn_fires = DoorNet_TouchAllowed(f, viewer);
     n.dn_collides = DoorNet_Collides(d, viewer);
     n.dn_touches = DoorNet_BrushTouches(d, viewer);
@@ -251,7 +253,12 @@ static void DoorNet_ListViewers() {
 // A short-lived item grant or class/team change can fall entirely between
 // periodic refreshes. Compare activation and both native dimension predicates,
 // and dirty the policy only when a viewer's result changes.
+.int dn_last_solid_mask;
 static void DoorNet_CheckPolicy(entity n, entity d) {
+    if(n.dn_last_solid_mask != (int)d.dimension_solid) {
+        n.dn_last_solid_mask = (int)d.dimension_solid;
+        n.SendFlags |= DN_FIRES;
+    }
     int fires[8], collides[8], touches[8];
     entity field = d.owner.trigger_field;
     if (dn_viewers_overflow)

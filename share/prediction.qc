@@ -80,12 +80,9 @@ enumflags {
     FOPP_SRCPLAYER,
     FOPP_FIRECLOCK,
     FOPP_GROUND,
+    FOPP_TRACE,      // private player update: native flight and blast masks
 };
 
-// A held or thrown grenade's blast on its holder's own command clock:
-// last_prime + GREN_FUSE + 0.1, which both sides derive from the same shared
-// number.  The server fires the blast on the first command whose clock reaches
-// it; the client anchors its own push on that same command.
 // Whether this projectile's owner is a player, which decides the knock
 // multiplier: 8 normally, 11 for a player-on-player blast under 60 moment.  The
 // client cannot tell from the owner it is sent -- an entity number classifies
@@ -113,6 +110,11 @@ enumflags {
 // and there the two came out 56 ms and 21 units apart.
 .float first_phys_time;
 
+// A grenade's blast on its owner's own command clock: a hand grenade's
+// last_prime + GREN_FUSE (+ 0.1 when it went off in the hand), which both
+// sides derive from the same shared number, or the launcher's fuse as the
+// firer's chain had it.  The server fires the blast on the first command whose
+// clock reaches it; the client anchors its own push on that same command.
 .float blast_cmd_due;
 
 .float forward_knock;
@@ -300,6 +302,7 @@ float Predict_CommandClockEnd(float clock, float len, float fix) {
 struct predict_tf_state {
     int playerclass;
     int predict_flags, effects;
+    float dimension_hit, trace_default;
     int impulse;
     Slot current_slot, queue_slot, last_slot;
 
@@ -616,6 +619,8 @@ float self_pyro_swapped() { return cs_setting_cfpi; }
 #define M3(_bit, _f1, _f2, _f3) if (OP3(!=, ||, _f1, _f2, _f3)) { mask |= _bit; OP3(=, ;, _f1, _f2, _f3); }
 #define M4(_bit, _f1, _f2, _f3, _f4) if (OP4(!=, ||, _f1, _f2, _f3, _f4)) { mask |= _bit; OP4(=, ;, _f1, _f2, _f3, _f4); }
 
+float dimension_default = 255; // preserve Native spawn default and publish it
+.float trace_default;
 .float pred_forcebit;
 .float pred_clock_fix_until;
 .float predict_flags;
@@ -704,6 +709,7 @@ static float Prediction_ChangedMask(entity player, entity src) {
         player.predict_state.pmove.cmd_clock_fix_seq = src.cmd_clock_fix_seq;
     }
 
+    src.trace_default = dimension_default;
     M1(FOWP_CLASS, playerclass);
     M4(FOWP_IMPULSE, impulse, current_slot.id, queue_slot.id, last_slot.id);
     M2(FOWP_TFSTATE, tfstate, csqc_maxspeed);
@@ -721,7 +727,7 @@ static float Prediction_ChangedMask(entity player, entity src) {
     M2(FOWP_RNG0, prng_base[PRNG_WEAP], prng_base[PRNG_MOVE]);
     M1(FOWP_RNG1, prng_base[PRNG_HWGUY]);
     M1(FOWP_RNG2, prng_base[PRNG_CONC]);
-    M2(FOWP_PREDICT_FLAGS, predict_flags, effects);
+    M4(FOWP_PREDICT_FLAGS, predict_flags, effects, dimension_hit, trace_default);
     M4(FOWP_GREN, no_grenades_1, no_grenades_2, primed_gren_type, primed_gren_exp)
 
     // A lost announcement cannot be repaired after its command has run.
@@ -963,6 +969,8 @@ void TFL_RecvPredictState() {
     if (mask & FOWP_PREDICT_FLAGS) {
         COMM(Byte, predict_flags);
         COMM(Short, effects);
+        COMM(Float, dimension_hit);
+        COMM(Float, trace_default);
     }
 
     // Sent every update, so said plainly rather than behind a mask bit that was
@@ -1339,17 +1347,23 @@ float PP_SendEntity(entity to_player, float sendmask) {
     if (sendflags & FOPP_POS)
         sendflags |= FOPP_GROUND;
 
+    // Recorder updates omit this optional private context. A projectile's
+    // owner need not be visible to the receiving player.
+    if (to_player != world && (sendflags & (FOPP_INIT | FOPP_POS)))
+        sendflags |= FOPP_TRACE;
     WriteByte(MSG_ENTITY, ENT_PROJECTILE);
     WriteShort(MSG_ENTITY, sendflags);   // optional fields no longer fit in a byte
 #else
 void PM_UpdateNudgeSource(entity ent, vector src);
 void PM_ReanchorPredictedNudge(entity sent);
 void PM_ResetProjectileForecast(entity ent);
+void PM_ResumeResetForecast(entity ent, float target);
 #define COMMD(_type, _dest, _field) self.##_dest = Read##_type()
 #define COMMO(_type, _dest, _src) ##_dest = Read##_type()
 #define COMM(_type, _field) COMMD(_type, _field, _field)
 
 void EntUpdate_Projectile(float isnew) {
+    float refresh_target = 0;
     float sendflags = readshort();
 #endif
     if (sendflags & FOPP_INIT) {
@@ -1368,6 +1382,19 @@ void EntUpdate_Projectile(float isnew) {
         self.has_fire_clock = (sendflags & FOPP_FIRECLOCK) != 0;
 #endif
 
+    if (sendflags & FOPP_TRACE) {
+        COMMO(Byte, self.phys_owner_world, (float)(self.owner == world));
+        COMMO(Float, self.phys_owner_hit, self.owner.dimension_hit);
+#ifdef SSQC
+        // Own rocket knock is re-evaluated with a newly spawned pending
+        // entity, whose trace mask is the native default, not its owner's.
+        float blast_hit = self.dimension_hit;
+        if (to_player == self.owner && RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
+            (self.fpp.index == FPP_ROCKET || self.fpp.index == FPP_INCENDIARY))
+            blast_hit = dimension_default;
+#endif
+        COMMO(Float, self.phys_blast_hit, blast_hit);
+    }
     if (sendflags & FOPP_AUX)
         COMM(Short, fpp.aux);
     if (sendflags & FOPP_EXPIRY)
@@ -1417,8 +1444,10 @@ void EntUpdate_Projectile(float isnew) {
         self.s_origin = self.origin;
         self.s_time = self.phys_time;
         self.s_velocity = self.velocity;
-        if (!(sendflags & FOPP_INIT))
+        if (!(sendflags & FOPP_INIT)) {
+            refresh_target = max(self.phys_refresh_target, max(self.phys_sim_last, self.phys_ended_at));
             PM_ResetProjectileForecast(self);
+        }
 #endif
     }
 
@@ -1471,6 +1500,8 @@ void EntUpdate_Projectile(float isnew) {
 #ifdef SSQC
     return TRUE;
 #else
+    if (!isnew && (sendflags & FOPP_POS))
+        PM_ResumeResetForecast(self, refresh_target);
     if (isnew)
         InitProjectileEnt(sendflags);
 #endif
@@ -1603,8 +1634,24 @@ void Config_Final() {
     TflCheckConfigUpdate();  // Sets nextthink
 }
 
+.float pp_trace_owner_hit, pp_trace_blast_hit, pp_trace_default;
+static void PP_RecordTraceContext(entity e) {
+    e.pp_trace_owner_hit = e.owner.dimension_hit;
+    e.pp_trace_blast_hit = e.dimension_hit;
+    e.pp_trace_default = dimension_default;
+}
+
 void FO_CustomPhysics() {
     if (!self.voided) {
+        // Native uses the current ignore entity and projectile masks. A
+        // changed context needs a matching position anchor, so the client
+        // rebuilds future flight without changing already traversed segments.
+        if (self.pp_trace_owner_hit != self.owner.dimension_hit ||
+            self.pp_trace_blast_hit != self.dimension_hit ||
+            self.pp_trace_default != dimension_default) {
+            self.SendFlags |= FOPP_POS;
+            PP_RecordTraceContext(self);
+        }
         self.al_prev_origin = self.origin;
         float physf = 0;
         if (RewindFlagEnabled(REWIND_PROJ_TRAVEL))
@@ -1729,6 +1776,7 @@ void FOProj_Finalize(entity mis) {
     Forward_Projectile(mis.fpp.index, mis);
     // Paired with cmd_base, which Proj_StampViewers took at this same instant.
     mis.first_phys_time = mis.phys_time;
+    PP_RecordTraceContext(mis);
 
     mis.SendEntity = PP_SendEntity;
     mis.SendFlags = FOPP_INIT;

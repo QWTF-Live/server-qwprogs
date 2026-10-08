@@ -87,6 +87,7 @@ DEFCVAR_FLOAT(fo_phys_debug, 0);
 // command rather than a blast the server had to schedule ahead of one.
 .float hit_self;
 
+.float phys_refresh_target; // coalesced forecast rebuild, flushed before removal
 .float phys_sim_last;
 .float phys_sim_voided_at;
 .float phys_ended_at;       // actual client flight's collision time, before speculative stepping
@@ -94,10 +95,12 @@ var float phys_sim_dt;
 
 // Native forward projection rewinds players, but holds doors at the fire
 // command's receipt time throughout the initial projectile catch-up.
+.float phys_owner_hit, phys_blast_hit; // native trace contexts, separate from CSQC dimensions
+.float phys_owner_world; // Native world ignore-entity bypasses dimension filtering
 .float phys_door_fire_time;
 .vector s_velocity;        // velocity at the native position or local launch anchor
 void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
-                           float bounded = FALSE);
+                           float bounded = FALSE, float trace_hit = 0, float dimension_filter = FALSE);
 void DoorPred_RestoreAfterTrace();
 
 float get_phys_time(entity);
@@ -237,7 +240,7 @@ float Phys_Push(entity e, vector offset, float dt, float phys_flags) {
     float door_time = e.phys_time + dt;
     if (e.phys_door_fire_time && e.phys_time <= e.phys_door_fire_time)
         door_time = e.phys_door_fire_time;
-    DoorPred_MoveForTrace(door_time, e.origin, e.origin + offset, TRUE);
+    DoorPred_MoveForTrace(door_time, e.origin, e.origin + offset, TRUE, e.phys_owner_hit, !e.phys_owner_world);
 #endif
     traceline(e.origin, e.origin + offset, trace_flags, e.owner);
 #ifdef CSQC
@@ -441,6 +444,12 @@ void Phys_Sim(entity e, float target_time = 0) {
             return;
         target_time = time + phys_sim_dt;
         min_gran = SERVER_FRAME_DT;
+    }
+
+    if (e.phys_refresh_target) {
+        target_time = max(target_time, e.phys_refresh_target);
+        e.phys_refresh_target = 0;
+        min_gran = 0;
     }
 
     if (target_time < e.phys_sim_last + min_gran)

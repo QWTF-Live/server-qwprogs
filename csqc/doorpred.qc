@@ -438,7 +438,98 @@ void DoorPred_Retirement(int serial, float tref, float seq, float gen) {
     }
 }
 
+// The dimensions each brush is solid in, as published over time.  A flight or
+// blast trace is not our movement and has no per-command record: it tests
+// the tracer's own mask against the brush's at the time it traces.
+typedef struct DP_SolidMask {
+    DP_SolidMask* next;
+    int serial, mask;
+    float tref;
+} DP_SolidMask;
+static DP_SolidMask* dp_solid_masks;
+static int dp_solid_superseded;     // as dp_collision_superseded
+.float dp_solid_t;                  // the newest record's time and mask
+.int dp_solid_latest_mask;
+
+static int DoorPred_SolidMaskAt(entity d, float t) {
+    if (t >= d.dp_solid_t) return d.dp_solid_latest_mask;
+    DP_SolidMask* best = 0;
+    DP_SolidMask* oldest = 0;
+    for (DP_SolidMask* n = dp_solid_masks; n; n = n->next) {
+        if (n->serial != d.dn_serial) continue;
+        if (!oldest || n->tref < oldest->tref) oldest = n;
+        if (n->tref <= t && (!best || n->tref > best->tref)) best = n;
+    }
+    if (best) return best->mask;
+    if (oldest) return oldest->mask;
+    return d.dn_solid_mask;
+}
+
+static void DoorPred_ClearSolidMasks(int serial) {
+    int removed = 0;
+    DP_SolidMask* previous = 0;
+    DP_SolidMask* n = dp_solid_masks;
+    while (n) {
+        DP_SolidMask* next = n->next;
+        if (n->serial == serial) {
+            removed++;
+            if (previous) previous->next = next; else dp_solid_masks = next;
+            memfree(n);
+        } else previous = n;
+        n = next;
+    }
+    if (removed > 1)
+        dp_solid_superseded -= removed - 1;
+}
+
+static void DoorPred_RecordSolidMask(entity d) {
+    DP_SolidMask* newest = 0;
+    for (DP_SolidMask* n = dp_solid_masks; n; n = n->next)
+        if (n->serial == d.dn_serial && (!newest || n->tref > newest->tref)) newest = n;
+    // A replacement companion can reuse existing records. Initialize its
+    // cache from the newest publication, even when no new record is needed.
+    if (newest) {
+        d.dp_solid_t = newest->tref;
+        d.dp_solid_latest_mask = newest->mask;
+        if (newest->mask == d.dn_solid_mask)
+            return;
+    }
+    DP_SolidMask* n = memalloc(sizeof(DP_SolidMask));
+    n->serial = d.dn_serial; n->mask = d.dn_solid_mask; n->tref = d.dn_policy_t;
+    n->next = dp_solid_masks; dp_solid_masks = n;
+    if (newest)
+        dp_solid_superseded++;
+    if (!newest || n->tref >= newest->tref) {
+        d.dp_solid_t = n->tref;
+        d.dp_solid_latest_mask = n->mask;
+    }
+    PM_DoorFlightChanged();
+}
+
+float PM_DoorTraceBeforeNeeded(float tref);
+static void DoorPred_PruneSolidMasks() {
+    if (!dp_solid_superseded)
+        return;
+    DP_SolidMask* previous = 0;
+    DP_SolidMask* n = dp_solid_masks;
+    while (n) {
+        DP_SolidMask* next = n->next;
+        DP_SolidMask* newer = 0;
+        for (DP_SolidMask* m = dp_solid_masks; m; m = m->next)
+            if (m->serial == n->serial && m->tref > n->tref)
+                if (!newer || m->tref < newer->tref)
+                    newer = m;
+        if (newer && !PM_DoorTraceBeforeNeeded(newer->tref)) {
+            dp_solid_superseded--;
+            if (previous) previous->next = next; else dp_solid_masks = next;
+            memfree(n);
+        } else previous = n;
+        n = next;
+    }
+}
+
 static void DoorPred_FreeSlot(int slot) {
+    DoorPred_ClearSolidMasks(dp_door[slot].dn_serial);
     DoorPred_ClearCollisions(dp_door[slot].dn_serial);
     DoorPred_ClearHeld(slot);
     DoorPred_ClearMotion(slot);
@@ -448,6 +539,7 @@ static void DoorPred_FreeSlot(int slot) {
 }
 
 void DoorPred_PruneHistory() {
+    DoorPred_PruneSolidMasks();
     DoorPred_PruneCollisions();
     for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
@@ -567,6 +659,7 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
     if (sf & DN_STATIC)
         DoorPred_ApplyRetirement(d);
     if (sf & DN_FIRES) {
+        DoorPred_RecordSolidMask(d);
         if (!d.dp_chave || d.dp_clast != d.dn_collides || d.dp_cgen != d.dn_cgen) {
             d.dp_cfrom = d.dn_cseq + 1;
             d.dp_cgen = d.dn_cgen;
@@ -658,51 +751,40 @@ static float DoorPred_Phase(float i, entity d, float t) {
 .float dp_trace_moved;
 
 void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
-                           float bounded = FALSE) {
-    if (!dp_count)
-        return;
-    for (float i = 0; i < DP_MAX; i++) {
+                           float bounded = FALSE, float trace_hit = 0, float dimension_filter = FALSE) {
+    if (!dp_count) return;
+    for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
-        if (!d)
-            continue;
+        if (!d) continue;
         vector at = DoorPred_Pos(i, d, t);
         d.dp_trace_moved = FALSE;
-        if (d.dp_detached || d.dp_retire_t) {
-            d.dp_trace_org = d.origin;
-            d.dp_trace_solid = d.solid;
-            d.dp_trace_moved = TRUE;
-            float live = DoorPred_AliveAt(d, t);
-            if (dp_move_scope)
-                live = (PM_DoorMoveAlive(d, t) && DoorPred_Collides(d));
-            d.solid = live ? SOLID_BSP : SOLID_NOT;
-            setorigin(d, at);
-            continue;
-        }
-        if (at == d.origin)
-            continue;
-        if (bounded) {
-            // Either position can obstruct the trace: a rendered door may
-            // need moving out of its way. Include missile hull expansion.
+        float live = DoorPred_AliveAt(d, t);
+        if (dp_move_scope)
+            live = (PM_DoorMoveAlive(d, t) && DoorPred_Collides(d));
+        else if (dimension_filter && !((int)trace_hit & DoorPred_SolidMaskAt(d, t)))
+            live = FALSE;
+        float desired = live ? SOLID_BSP : SOLID_NOT;
+        if (at == d.origin && desired == d.solid) continue;
+        if (bounded && desired == d.solid && !d.dp_detached && !d.dp_retire_t) {
             float frac;
             vector lo = d.mins - '32 32 32', hi = d.maxs + '32 32 32';
             if (!SegBox(from, to, d.origin + lo, d.origin + hi, &frac))
-                if (!SegBox(from, to, at + lo, at + hi, &frac))
-                    continue;
+                if (!SegBox(from, to, at + lo, at + hi, &frac)) continue;
         }
         d.dp_trace_org = d.origin;
+        d.dp_trace_solid = d.solid;
         d.dp_trace_moved = TRUE;
+        d.solid = desired;
         setorigin(d, at);
     }
 }
 
 void DoorPred_RestoreAfterTrace() {
-    if (!dp_count)
-        return;
-    for (float i = 0; i < DP_MAX; i++) {
+    if (!dp_count) return;
+    for (int i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
         if (d && d.dp_trace_moved) {
-            if (d.dp_detached || d.dp_retire_t)
-                d.solid = d.dp_trace_solid;
+            d.solid = d.dp_trace_solid;
             setorigin(d, d.dp_trace_org);
             d.dp_trace_moved = FALSE;
         }

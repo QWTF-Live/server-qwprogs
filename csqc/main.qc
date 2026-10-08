@@ -882,6 +882,7 @@ void(float isnew) CSQC_Ent_Update = {
 };
 
 void() CSQC_Ent_Remove = {   //the entity in question left the player's pvs, and will no longer be tracked...
+    PM_FinishForecastRefresh(self);
     if (self.removefunc)
         self.removefunc();
     remove(self);

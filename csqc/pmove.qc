@@ -722,6 +722,7 @@ struct PM_Nudge {
     // burning.  Read at creation, since the shooter need not be in view.
     float src_team;
     float src_owner, src_birth;
+    float src_trace_hit; // visibility context retained after source removal
     float src_cmd_due;  // original prime anchor, retained after queue naming
     int queued_order;
     float authority_ratio, has_authority_ratio;
@@ -1057,12 +1058,51 @@ void PM_ResetProjectileForecast(entity ent) {
     setorigin(ent, ent.s_origin);
 }
 
+void PM_ResumeResetForecast(entity ent, float target) {
+    if (!target || ent.phys_sim_last || ent.phys_ended_at || ent.voided)
+        return;
+    // An entity removal can follow this update before another frame runs.
+    // Restore the forecast through the target already requested, preserving
+    // a pending blast even when its source leaves the entity stream.
+    entity saved_self = self, saved_other = other;
+    self = ent;
+    Phys_Sim(ent, target);
+    self = saved_self;
+    other = saved_other;
+}
+
+void PM_FinishForecastRefresh(entity ent) {
+    if (ent.phys_refresh_target)
+        PM_ResumeResetForecast(ent, ent.phys_refresh_target);
+}
+
+static void PM_RefreshProjectileForecast(entity ent) {
+    float target = max(ent.phys_refresh_target,
+                       max(ent.phys_sim_last, ent.phys_ended_at));
+    PM_ResetProjectileForecast(ent);
+    // Batch door updates can reset the same projectile several times. Keep
+    // one target for its next simulation, or finish it before entity removal.
+    if (target && !ent.phys_sim_last && !ent.phys_ended_at && !ent.voided)
+        ent.phys_refresh_target = target;
+}
+
 void PM_DoorFlightChanged() {
+    // Visibility can change after the projectile has disappeared. Rebuild
+    // movement from its authoritative anchor rather than reusing a cached
+    // blocked/reached result for an unconfirmed blast.
+    for (int i = 0; i < nudges.length; i++) {
+        PM_Nudge* n = &nudges[i];
+        if (n->type == NT_BLAST && n->blast.type != KNOCK_DIRECT &&
+            n->blast.type != KNOCK_BOUNCE && !n->has_authority_ratio && !nudge_expired(n)) {
+            cache_invalidated = nudges_added = TRUE;
+            break;
+        }
+    }
     for (entity e = findfloat(world, has_fire_clock, TRUE); e;
          e = findfloat(e, has_fire_clock, TRUE))
-        PM_ResetProjectileForecast(e);
+        PM_RefreshProjectileForecast(e);
     for (entity e = predicted_projectiles; e; e = e.pred_next)
-        PM_ResetProjectileForecast(e);
+        PM_RefreshProjectileForecast(e);
 }
 
 static void PM_RemoveSelfNudges() {
@@ -1143,8 +1183,8 @@ float nudge_i(PM_Nudge* n) {
 //
 // Match CanDamage's brush/world trace. Predicted doors are solid CSQC brushes;
 // a world-only trace skips them even though they block this blast on the server.
-static float PM_ExplosionReaches(vector src, vector targ, float world_time) {
-    DoorPred_MoveForTrace(world_time);
+static float PM_ExplosionReaches(vector src, vector targ, float world_time, float trace_hit) {
+    DoorPred_MoveForTrace(world_time, '0 0 0', '0 0 0', FALSE, trace_hit, TRUE);
     float reached = FALSE;
     vector corners[5] = { '0 0 0', '15 15 0', '-15 -15 0', '-15 15 0', '15 -15 0' };
     for (float i = 0; i < 5; i++) {
@@ -1207,7 +1247,7 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
         blast_cmd_time -= KNOCK_LEAD;
     float blast_world_time = blast_cmd_time - pstate_server.pmove.cmd_clock_skew;
     if (!nudge->has_authority_ratio && b.type != KNOCK_DIRECT &&
-        !PM_ExplosionReaches(b.src, ent.origin, blast_world_time))
+        !PM_ExplosionReaches(b.src, ent.origin, blast_world_time, nudge->src_trace_hit))
         return;
 
     // The scaling chain the server runs in TF_T_Damage().  Both inputs are our
@@ -1409,6 +1449,7 @@ static PM_Nudge* PM_AddNudgeExplosion(float nat, float seq, float itime, entity 
     n->blast.type = ktype;
     n->blast.src = src;   // the ent's own position unless the server told us better
     n->blast.base = dmg;
+    n->src_trace_hit = ent.phys_blast_hit;
     // Who fired it decides the multiplier, and an entity number classifies
     // nothing -- the server tells us.  Assuming a player was right for every
     // case anyone had looked at and wrong for a sentry gun, whose rocket we
@@ -3760,6 +3801,28 @@ static float PM_DoorProjectileNeeded(entity e, float until) {
     return FALSE;
 }
 
+static float PM_DoorUnconfirmedVisibilityNeeded(float until) {
+    if (!PM_Enabled())
+        return FALSE;
+    // A forecast can outlive its projectile. Protect the world interval
+    // its visibility pass will query, until confirmed or expired.
+    for (int i = 0; i < nudges.length; i++) {
+        PM_Nudge* n = &nudges[i];
+        if (n->type != NT_BLAST || n->blast.type == KNOCK_DIRECT ||
+            n->blast.type == KNOCK_BOUNCE || n->has_authority_ratio || nudge_expired(n))
+            continue;
+        // Legacy sequence/duration anchors obtain their clock in replay.
+        if (n->nat == NA_SEQ || n->nat == NA_SEQTIME)
+            return TRUE;
+        float blast_time = n->itime;
+        if (n->src_fpp == FPP_HANDGRENADE || !(n->blast.flags & KF_SELF))
+            blast_time -= KNOCK_LEAD;
+        if (blast_time - pstate_server.pmove.cmd_clock_skew <= until)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 float PM_DoorHistoryNeeded(entity d) {
     // A removal may precede its reliable notice. Do not discard the brush
     // based on its older motion reference while that boundary is unknown.
@@ -3791,7 +3854,7 @@ float PM_DoorHistoryNeeded(entity d) {
     for (entity e = predicted_projectiles; e; e = e.pred_next)
         if (PM_DoorProjectileNeeded(e, until))
             return TRUE;
-    return FALSE;
+    return PM_DoorUnconfirmedVisibilityNeeded(until);
 }
 
 float PM_DoorSequence() { return pm.seq; }
@@ -3810,4 +3873,26 @@ float PM_DoorCollisionBeforeNeeded(float seq, float gen, float tref) {
         return ((pm_s.seq && pm_s.seq < seq) || (pm_so.seq && pm_so.seq < seq) ||
                 (pm_c.seq && pm_c.seq < seq));
     return FALSE;
+}
+
+// Raw mask history also serves flight and blast traces. Geometry lifetime
+// has its own retirement guards; these references protect superseded masks.
+float PM_DoorTraceBeforeNeeded(float tref) {
+    float until = tref + .25;
+    if (time <= until)
+        return TRUE;
+    if (PM_Enabled() &&
+        ((pm_s.seq && pm_s.interp_t - pm_s.clock_skew <= until) ||
+         (pm_so.seq && pm_so.interp_t - pm_so.clock_skew <= until) ||
+         (pm_c.seq && pm_c.interp_t - pm_c.clock_skew <= until)))
+        return TRUE;
+    int count;
+    entity* missiles = find_list(predraw, PP_PredrawActive, EV_FUNCTION, count);
+    for (int i = 0; i < count; i++)
+        if (PM_DoorProjectileNeeded(missiles[i], until))
+            return TRUE;
+    for (entity e = predicted_projectiles; e; e = e.pred_next)
+        if (PM_DoorProjectileNeeded(e, until))
+            return TRUE;
+    return PM_DoorUnconfirmedVisibilityNeeded(until);
 }

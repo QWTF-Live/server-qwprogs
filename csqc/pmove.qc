@@ -1021,13 +1021,16 @@ static PM_Nudge* find_nudge_slot() {
 // and rebuild the flight from its anchor, including after drawing has advanced
 // it into the speculative collision. Local copies keep their launch anchor;
 // native copies keep the last received position/velocity pair.
-void PM_ResetProjectileForecast(entity ent) {
+void PM_ResetProjectileForecast(entity ent, float context_changed = FALSE) {
     float anchor_time = ent.s_time;
     FO_GrenExp exp;
     float grenade = (FPP_IsGrenade(ent.fpp.index) &&
                      FO_GrenGetExp(ent.fpp.gren_type, exp));
     if (ent.entnum) {
-        if ((!ent.has_fire_clock && !grenade) || ent.forward_knock || !ent.s_time)
+        // A source update can turn an owned flight into a remote one. It
+        // still has to retract the old provisional impact and its clock.
+        if ((!context_changed && !ent.has_fire_clock && !grenade) ||
+            ent.forward_knock || !ent.s_time)
             return;
     } else {
         if (!ent.fire_cmd_time || !ent.first_phys_time || !ent.s_time ||
@@ -1040,7 +1043,9 @@ void PM_ResetProjectileForecast(entity ent) {
     PM_Nudge* n = ent.nudge;
     // A confirmed grenade schedule carries the exact blast point. Owned
     // rockets can receive a queue order without an authority ratio too.
-    if ((!ent.entnum || grenade) && n && n->src == ent &&
+    if (((!ent.entnum || grenade) ||
+         (context_changed && n && (n->has_held_schedule || n->has_authority_ratio))) &&
+        n && n->src == ent &&
         n->src_no == ent.entnum && n->src_cseq == ent.created_seq &&
         n->src_birth == ent.created_at &&
         (n->queued_order || n->has_held_schedule || n->has_authority_ratio))
@@ -1559,6 +1564,28 @@ static void PM_SupersedePredictedNudge(entity sent) {
             rj_trace("C: supersede-miss i=%.0f ours=%.0f theirs=%.0f ent=%.0f\n",
                      i, n->src_fseq, sent.fire_seq, sent.entnum);
     }
+}
+
+// A retargeted projectile can keep the same numeric trace masks. Its current
+// source still controls knockback and which clock pair measures its flight.
+float PM_UpdateProjectileSource(entity ent, float owner_num, float flags, float phys_base, float cmd_base) {
+    float changed = (ent.owner_entnum != owner_num ||
+        ent.src_is_player != ((flags & PTC_PLAYER) != 0) ||
+        ent.has_fire_clock != ((flags & PTC_FIRECLOCK) != 0) ||
+        ent.has_cmd_base != ((flags & PTC_CMDBASE) != 0) ||
+        ent.first_phys_time != phys_base || ent.fpp.cmd_base != cmd_base);
+    if (ent.owner_entnum > 0 && ent.owner_entnum == pengine.player_entnum &&
+        ent.owner_entnum != owner_num)
+        PM_SupersedePredictedNudge(ent);
+    ent.owner_entnum = owner_num;
+    ent.owner = owner_num == pengine.player_entnum ? pengine.player_ent : world;
+    ent.phys_owner_world = (owner_num == 0);
+    ent.src_is_player = (flags & PTC_PLAYER) != 0;
+    ent.has_fire_clock = (flags & PTC_FIRECLOCK) != 0;
+    ent.has_cmd_base = (flags & PTC_CMDBASE) != 0;
+    ent.first_phys_time = phys_base;
+    ent.fpp.cmd_base = cmd_base;
+    return changed;
 }
 
 // The server's due and blast point for a projectile we predicted, put on the

@@ -1290,6 +1290,8 @@ void TFL_RecvPredictState() {
 #undef cmd_stamp_clock   // scoped like the rest: 20-odd csqc files follow this one
 #endif
 
+enumflags { PTC_PLAYER, PTC_FIRECLOCK, PTC_CMDBASE };
+
 #ifdef SSQC
 #define COMM(_type, _field) Write##_type(MSG_ENTITY, self.##_field)
 #define COMMD(_type, _dest, _field) COMM(_type, _field)
@@ -1356,14 +1358,15 @@ float PP_SendEntity(entity to_player, float sendmask) {
 #else
 void PM_UpdateNudgeSource(entity ent, vector src);
 void PM_ReanchorPredictedNudge(entity sent);
-void PM_ResetProjectileForecast(entity ent);
+void PM_ResetProjectileForecast(entity ent, float context_changed = FALSE);
 void PM_ResumeResetForecast(entity ent, float target);
+float PM_UpdateProjectileSource(entity ent, float owner_num, float flags, float phys_base, float cmd_base);
 #define COMMD(_type, _dest, _field) self.##_dest = Read##_type()
 #define COMMO(_type, _dest, _src) ##_dest = Read##_type()
 #define COMM(_type, _field) COMMD(_type, _field, _field)
 
 void EntUpdate_Projectile(float isnew) {
-    float refresh_target = 0;
+    float refresh_target = 0, context_changed = FALSE;
     float sendflags = readshort();
 #endif
     if (sendflags & FOPP_INIT) {
@@ -1383,7 +1386,29 @@ void EntUpdate_Projectile(float isnew) {
 #endif
 
     if (sendflags & FOPP_TRACE) {
-        COMMO(Byte, self.phys_owner_world, (float)(self.owner == world));
+#ifdef SSQC
+        float owner_flags = self.owner.classname == "player" ? PTC_PLAYER : 0;
+        if (self.has_cmd_base) owner_flags |= PTC_CMDBASE;
+        if ((owner_flags & PTC_PLAYER) && to_player == self.owner && self.fire_cmd_time &&
+            RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
+            (self.fpp.index == FPP_ROCKET || self.fpp.index == FPP_INCENDIARY)) {
+            owner_flags |= PTC_FIRECLOCK;
+            phys_base = self.s_time;
+            cmd_base = self.fire_cmd_time;
+        }
+#else
+        float owner_num, owner_flags, phys_base, cmd_base;
+        float old_owner_hit = self.phys_owner_hit, old_blast_hit = self.phys_blast_hit;
+#endif
+        // Ownership also selects blast multipliers and the fire/flight clock
+        // pair. Refresh it with every live trace context, including a delta.
+        COMMO(Entity, owner_num, self.owner);
+        COMMO(Byte, owner_flags, owner_flags);
+        COMMO(Float, phys_base, phys_base);
+        COMMO(Float, cmd_base, cmd_base);
+#ifdef CSQC
+        context_changed = PM_UpdateProjectileSource(self, owner_num, owner_flags, phys_base, cmd_base);
+#endif
         COMMO(Float, self.phys_owner_hit, self.owner.dimension_hit);
 #ifdef SSQC
         // Own rocket knock is re-evaluated with a newly spawned pending
@@ -1394,6 +1419,10 @@ void EntUpdate_Projectile(float isnew) {
             blast_hit = dimension_default;
 #endif
         COMMO(Float, self.phys_blast_hit, blast_hit);
+#ifdef CSQC
+        context_changed = (context_changed || self.phys_owner_hit != old_owner_hit ||
+                           self.phys_blast_hit != old_blast_hit);
+#endif
     }
     if (sendflags & FOPP_AUX)
         COMM(Short, fpp.aux);
@@ -1446,7 +1475,7 @@ void EntUpdate_Projectile(float isnew) {
         self.s_velocity = self.velocity;
         if (!(sendflags & FOPP_INIT)) {
             refresh_target = max(self.phys_refresh_target, max(self.phys_sim_last, self.phys_ended_at));
-            PM_ResetProjectileForecast(self);
+            PM_ResetProjectileForecast(self, context_changed);
         }
 #endif
     }
@@ -1634,8 +1663,12 @@ void Config_Final() {
     TflCheckConfigUpdate();  // Sets nextthink
 }
 
+.entity pp_trace_owner;
+.float pp_trace_owner_player;
 .float pp_trace_owner_hit, pp_trace_blast_hit, pp_trace_default;
 static void PP_RecordTraceContext(entity e) {
+    e.pp_trace_owner = e.owner;
+    e.pp_trace_owner_player = (e.owner.classname == "player");
     e.pp_trace_owner_hit = e.owner.dimension_hit;
     e.pp_trace_blast_hit = e.dimension_hit;
     e.pp_trace_default = dimension_default;
@@ -1646,7 +1679,9 @@ void FO_CustomPhysics() {
         // Native uses the current ignore entity and projectile masks. A
         // changed context needs a matching position anchor, so the client
         // rebuilds future flight without changing already traversed segments.
-        if (self.pp_trace_owner_hit != self.owner.dimension_hit ||
+        if (self.pp_trace_owner != self.owner ||
+            self.pp_trace_owner_player != (self.owner.classname == "player") ||
+            self.pp_trace_owner_hit != self.owner.dimension_hit ||
             self.pp_trace_blast_hit != self.dimension_hit ||
             self.pp_trace_default != dimension_default) {
             self.SendFlags |= FOPP_POS;

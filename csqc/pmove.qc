@@ -2268,11 +2268,6 @@ static float PM_CommandStep() {
     return Predict_CommandClockEnd(pm.interp_t, input_timelength, fix) - pm.interp_t;
 }
 
-// Server has us at MOVETYPE_NONE -- between pug rounds, and anywhere else it
-// takes a player out of the simulation.  Consume the input frames so the
-// sequence still advances (reconciliation expects pm.seq to reach endframe)
-// but run no physics, so the predicted origin stays put instead of walking off
-// and being yanked back by error correction.
 static void PM_RecordViewBase() {
     if (!pmd_viewpass || pm.seq != clientcommandframe)
         return;
@@ -2282,14 +2277,14 @@ static void PM_RecordViewBase() {
                  PM_GetWaterLevel(pm.ent.origin, &fluid), pm.riding);
 }
 
+// NONE preserves velocity and categorises position without integrating it.
+// Native still runs PreThink and PostThink for each command in this state.
 static void RunFrozenMovement(float endframe) {
     entity ent = pm.ent;
     vector held_angles = input_angles, held_movevalues = input_movevalues;
     float held_timelength = input_timelength, held_buttons = input_buttons;
     float held_impulse = input_impulse, held_servertime = input_servertime;
 
-    if (!(pstate_pred.tfstate & TFSTATE_FEIGNED))
-        ent.velocity = '0 0 0';
     while (pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
@@ -2297,15 +2292,13 @@ static void RunFrozenMovement(float endframe) {
         float step = PM_CommandStep();
         float world_time = pm.interp_t + step - pm.clock_skew;
         PM_LimitVelocity();
-        // Alive feigned PreThink still runs with MOVETYPE_NONE. Death keeps
-        // the feign bit, but PlayerDeathThink returns before the water action
-        // once the dying animation is over.
-        if ((pstate_pred.tfstate & TFSTATE_FEIGNED) &&
-            pstate_server.pmove.deadflag < DEAD_DEAD) {
-            Feign_WaterMove(ent, &pm.waterlevel, &pm.watertype);
-            if (world_time < pstate_server.pmove.pausetime ||
-                game_state.is_ceasefire || getstatf(STAT_PAUSED))
-                ent.velocity = '0 0 0';
+        if (pstate_server.pmove.deadflag == DEAD_NO) {
+            float paused = world_time < pstate_server.pmove.pausetime ||
+                game_state.is_ceasefire || getstatf(STAT_PAUSED);
+            RunPlayerPreThink(paused, world_time);
+        } else if (pstate_server.pmove.deadflag >= DEAD_DEAD &&
+                   (ent.flags & FL_ONGROUND)) {
+            Corpse_Slow(ent);
         }
         // The server runs the move for a MOVETYPE_NONE player too: no
         // physics, but it categorises the position -- the ground, which a
@@ -2326,8 +2319,8 @@ static void RunFrozenMovement(float endframe) {
         pm.waterlevel = ent.waterlevel;
         pm.watertype = ent.watertype;
         // NONE skips physics, but native PostThink still updates living
-        // concussion state and drains launches after the move. A launch's
-        // velocity survives until the next command's PreThink water action.
+        // concussion state and drains launches after the move. Preserve their
+        // velocity until a following command's PreThink action changes it.
         if (pm.seq != clientcommandframe) {
             if (game_state.is_alive && (pstate_pred.tfstate & TFSTATE_CONC))
                 Conc_Update(&pstate_pred.conc_state, ent,

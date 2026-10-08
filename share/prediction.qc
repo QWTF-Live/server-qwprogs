@@ -57,13 +57,13 @@ const float FOWP_FIRST_PERIODIC = FOWP_IMPULSE;
 // not events, and the predict state is sent unreliably -- so without a refresh
 // a single dropped update left them stale indefinitely.  conc_finished drives
 // when PredictConc() clears TFSTATE_CONC, so the effect would end at the wrong
-// time on the client and never correct itself.  Costs 9 bytes once per cycle.
-// FOWP_CLOCKFIX is a level too: an announced correction and the command it
-// lands on, cleared once applied.  It used to ride inside the PMOVE block, so
-// a client with movement prediction off -- the default -- never saw it and
-// crossed every correction on command lengths alone, while its weapon replay
-// (WP_UpdatePredict) folds the same amount the server does.  Eight bytes,
-// only when it changes plus once a cycle.
+// time on the client and never correct itself.  Costs 12 bytes once per cycle.
+// FOWP_CLOCKFIX is a level too: the announced corrections and the commands
+// they land on, cleared once applied.  Outside the PMOVE block, because the
+// weapon replay (WP_UpdatePredict) folds them whether or not movement is
+// predicted.  Its sixteen bytes repeat until the last announced command is
+// covered, cancellations included; otherwise it goes on change and with the
+// rotation.
 const float FOWP_LAST_PERIODIC = FOWP_PMSTATE;
 
 enumflags {
@@ -617,6 +617,7 @@ float self_pyro_swapped() { return cs_setting_cfpi; }
 #define M4(_bit, _f1, _f2, _f3, _f4) if (OP4(!=, ||, _f1, _f2, _f3, _f4)) { mask |= _bit; OP4(=, ;, _f1, _f2, _f3, _f4); }
 
 .float pred_forcebit;
+.float pred_clock_fix_until;
 .float predict_flags;
 .float pred_pmstate_id, pred_pmstate_ack, pred_pmstate_from_seq;
 
@@ -722,6 +723,15 @@ static float Prediction_ChangedMask(entity player, entity src) {
     M1(FOWP_RNG2, prng_base[PRNG_CONC]);
     M2(FOWP_PREDICT_FLAGS, predict_flags, effects);
     M4(FOWP_GREN, no_grenades_1, no_grenades_2, primed_gren_type, primed_gren_exp)
+
+    // A lost announcement cannot be repaired after its command has run.
+    // Keep the current correction with every seed until the last announced
+    // command is covered. This also repeats a cancellation before that command.
+    player.pred_clock_fix_until = max(player.pred_clock_fix_until, player.cmd_clock_fix_seq);
+    if (player.cmd_sequence < player.pred_clock_fix_until)
+        mask |= FOWP_CLOCKFIX;
+    else
+        player.pred_clock_fix_until = 0;
 
     // Rotate through forced update fields.
     player.pred_forcebit <<= 1;

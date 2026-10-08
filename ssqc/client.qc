@@ -2822,12 +2822,16 @@ static void CmdClock_Update() {
         return;
     }
     float clk = self.cmd_clock_last + input_timelength;
-    if (!self.cmd_clock_last || fabs(time - clk) > CMD_CLOCK_SNAP) {
-        // First command, or the chain is grossly out -- a hitch, a pause, a
-        // spell of sending nothing.  Announcing a correction half a second
-        // ahead is the wrong answer here: it would leave the chain wrong by
-        // that much meanwhile.  Snap, and accept that anything in flight
-        // across it disagrees, which after a gap of this size is nothing.
+    // Keep an announced correction if it still recovers the chain. Commands
+    // can remain in flight across a delay large enough to cross the snap limit.
+    // Synthetic idle commands have no sequence that can reach its target.
+    float scheduled_recovery = self.cmd_clock_fix_seq && self.cmd_sequence > 0 &&
+        fabs(time - (clk + self.cmd_clock_fix)) <= CMD_CLOCK_SNAP;
+    if (!self.cmd_clock_last ||
+        (fabs(time - clk) > CMD_CLOCK_SNAP && !scheduled_recovery)) {
+        // First command, or even the scheduled correction cannot recover a
+        // grossly displaced chain. Snap immediately; commands in flight across
+        // this unannounced boundary reconcile when they receive the new seed.
         clk = time;
         self.cmd_clock_fix = 0;
         self.cmd_clock_fix_seq = 0;

@@ -1125,6 +1125,17 @@ void PM_DoorFlightChanged() {
         PM_RefreshProjectileForecast(e);
 }
 
+// A live self-knock mode change replaces provisional due times. Native
+// position updates supply its new clock pair; local copies reuse their launch.
+void PM_KnockModeChanged() {
+    if (!PM_Enabled())
+        return;
+    // Native copies wait for the updated trace pair. A queued impact keeps
+    // the mode it used; the local refresh already protects its authority.
+    for (entity e = predicted_projectiles; e; e = e.pred_next)
+        PM_RefreshProjectileForecast(e);
+}
+
 // A replay can restore its own opening after drawing forecast the projectile
 // against the last Native door snapshot. Rebuild that provisional flight with
 // the local schedule before caching movement that consumes its blast.
@@ -1592,12 +1603,13 @@ static void PM_SupersedePredictedNudge(entity sent) {
 
 // A retargeted projectile can keep the same numeric trace masks. Its current
 // source still controls knockback and which clock pair measures its flight.
-float PM_UpdateProjectileSource(entity ent, float owner_num, float flags, float phys_base, float cmd_base) {
+float PM_UpdateProjectileSource(entity ent, float owner_num, float flags, float phys_base, float cmd_base, float knock_lead = 0) {
     float changed = (ent.owner_entnum != owner_num ||
         ent.src_is_player != ((flags & PTC_PLAYER) != 0) ||
         ent.has_fire_clock != ((flags & PTC_FIRECLOCK) != 0) ||
         ent.has_cmd_base != ((flags & PTC_CMDBASE) != 0) ||
-        ent.first_phys_time != phys_base || ent.fpp.cmd_base != cmd_base);
+        ent.first_phys_time != phys_base || ent.fpp.cmd_base != cmd_base ||
+        ent.self_knock_lead != knock_lead);
     if (ent.owner_entnum > 0 && ent.owner_entnum == pengine.player_entnum &&
         ent.owner_entnum != owner_num)
         PM_SupersedePredictedNudge(ent);
@@ -1609,6 +1621,7 @@ float PM_UpdateProjectileSource(entity ent, float owner_num, float flags, float 
     ent.has_cmd_base = (flags & PTC_CMDBASE) != 0;
     ent.first_phys_time = phys_base;
     ent.fpp.cmd_base = cmd_base;
+    ent.self_knock_lead = knock_lead;
     return changed;
 }
 
@@ -1876,6 +1889,7 @@ void PM_AddSimExplosion(float itime, entity ent) {
                                                 : KNOCK_DIRECT_DMG;
     }
 
+    float impact_time = itime;
     float seq = 0, nat = NA_ITIME;
     if (ent.owner == pengine.player_ent)
     {
@@ -1906,11 +1920,12 @@ void PM_AddSimExplosion(float itime, entity ent) {
         nat = NA_ITIME_EXPLICIT_EXPIRE;  // Knock forwards are synchronized
         itime = ent.forward_knock;
     } else if (ent.entnum && ent.owner == pengine.player_ent && ent.has_fire_clock) {
-        // AntilagKnock's duration, including its fire-command threshold. The
-        // INIT pair survives position updates and needs no predicted copy.
+        // A live Native copy has completed initial forwarding. Its future
+        // physics knock uses the full duration plus a command lead; the INIT
+        // pair survives position updates and needs no predicted copy.
         float flight = max(itime - ent.first_phys_time, 0);
         nat = NA_ITIME_EXPLICIT_EXPIRE;
-        itime = ent.fpp.cmd_base + (flight > SERVER_FRAME_DT ? flight : 0);
+        itime = ent.fpp.cmd_base + flight + max(KNOCK_LEAD, ent.self_knock_lead);
     } else if (PM_OwnRadiusProjectile(ent) && ent.s_time) {
         // The ordinary radius path uses its creation pair and a lead.
         nat = NA_ITIME_EXPLICIT_EXPIRE;
@@ -1973,9 +1988,13 @@ void PM_AddSimExplosion(float itime, entity ent) {
             // like the server's explicit push, so the two land on the same
             // frame rather than one counted in frames and one in time.
             nat = NA_ITIME_EXPLICIT_EXPIRE;
-            if (ent.fpp.index != FPP_ROCKET || RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK))
+            if (ent.fpp.index != FPP_ROCKET || RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK)) {
                 itime = ent.fire_cmd_time + (dtime > SERVER_FRAME_DT ? dtime : 0);
-            else {
+                if (RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
+                    ent.phys_forward_end &&
+                    impact_time > ent.phys_forward_end)
+                    itime = ent.fire_cmd_time + dtime + max(KNOCK_LEAD, ent.self_knock_lead);
+            } else {
                 // An initial catch-up impact happens before first_phys_time is
                 // set on Native. Later radius knocks start at the completed
                 // catch-up, which is the receipt-time world clock.
@@ -1986,7 +2005,13 @@ void PM_AddSimExplosion(float itime, entity ent) {
         } else {
             seq = ent.created_seq;
             itime = dtime;
-            nat = NA_SEQTIME;  // Same as NA_SEQ when itime == 0
+            if (RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
+                ent.phys_forward_end && impact_time > ent.phys_forward_end) {
+                seq = 0;
+                itime = ent.fire_cmd_time + dtime + max(KNOCK_LEAD, ent.self_knock_lead);
+                nat = NA_ITIME_EXPLICIT_EXPIRE;
+            } else
+                nat = NA_SEQTIME;  // Same as NA_SEQ when itime == 0
         }
     }
 

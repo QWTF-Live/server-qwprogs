@@ -2025,6 +2025,13 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
       // and that copy sets its own start below (CP_DROP), so it is not asked.
       float pull = RewindFlagEnabled(REWIND_PROJ_FIRE) ? srv.dynamic_ms / 1000.0 : 0;
       proj.starttime = real_time - pull;
+  } else if (PM_Enabled() && pstate_pred.server_time > 0) {
+      // With no echoed stamp, use the world estimate that movement rebuilds.
+      // The render clock is behind receipt and can expire a local copy early.
+      float receipt = pstate_pred.server_time - pstate_pred.pmove.cmd_clock_skew;
+      proj.starttime = receipt -
+          (RewindFlagEnabled(REWIND_PROJ_FIRE) ? push_t.dynamic_ms / 1000 : 0);
+      proj.phys_door_fire_time = receipt;
   } else
       proj.starttime = time + uncorrected_dt - input_timelength / 2;
   proj.endtime = proj.starttime + ms_ahead / 1000.0 + PP_EPS;
@@ -2068,9 +2075,17 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   // s_origin is the launch position; first_phys_time pairs with it here.
   proj.first_phys_time = proj.s_time - static_dt;
   proj.s_velocity = proj.velocity;
+  proj.self_knock_lead = max(SERVER_FRAME_DT, input_timelength);
   proj.fire_cmd_time = pstate_pred.server_time;   // the fire frame's command clock, equal to the server's
   if (PM_Enabled() && tf_config.cmd_time && stamp_anchor > 0)
       proj.phys_door_fire_time = proj.fire_cmd_time - pstate_pred.pmove.cmd_clock_skew;
+  // Separate from the door clock: even an unstamped flight needs to know
+  // whether an impact belongs to its initial forward or later physics.
+  if (proj.phys_door_fire_time)
+      proj.phys_forward_end = proj.phys_door_fire_time;
+  else
+      proj.phys_forward_end = proj.starttime +
+          (RewindFlagEnabled(REWIND_PROJ_FIRE) ? push_t.dynamic_ms / 1000 : 0);
   Phys_Init(proj, proj.starttime - sdt2, static_dt - sdt2, PHYSF_CONSUME_ALL);
 
   {

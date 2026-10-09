@@ -5,6 +5,7 @@ static const float phys_tic = 0.005;
 .float phys_time;  // Current physics time
 .float impact_phys_time;  // phys time of the impact whose .touch is running, else 0
 .float s_time;     // native flight anchor: physics clock when s_origin was set
+.float self_knock_lead; // at least one firing command before a later owner blast
 
 enumflags {
     PHYSF_CONSUME_ALL,
@@ -98,6 +99,7 @@ var float phys_sim_dt;
 .float phys_owner_hit, phys_blast_hit; // native trace contexts, separate from CSQC dimensions
 .float phys_owner_world; // Native world ignore-entity bypasses dimension filtering
 .float phys_door_fire_time;
+.float phys_forward_end; // local catch-up boundary; legacy modes use their ping estimate
 .vector s_velocity;        // velocity at the native position or local launch anchor
 void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
                            float bounded = FALSE, float trace_hit = 0, float dimension_filter = FALSE);

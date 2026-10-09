@@ -237,6 +237,7 @@ void Forward_Projectile(int fpp_type, entity proj) {
     // command like any other, with the real damage sent to the client,
     // rather than applied inline with damage the client could only guess.
     proj.s_time = stime;            // the clock after the static projection, as the client sets it
+    proj.self_knock_lead = max(SERVER_FRAME_DT, proj.owner.cmd_len);
     proj.fire_cmd_time = time;      // command clock inside the warp
     float ft = Phys_Init(proj, stime, static_dt, phys_flags);
     proj.s_origin = proj.origin;

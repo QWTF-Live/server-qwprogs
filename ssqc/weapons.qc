@@ -1466,8 +1466,9 @@ void PlayerKnock_Apply() {
 // latter case the due time is simply ahead of now by what the forward
 // removed.  A touch the engine delivers outside the integrator (a player
 // walking into the projectile) has no impact clock and uses real time.  A due
-// time within a server frame of the fire lands on the fire command itself;
-// the client mirrors that threshold.
+// time within a server frame of the fire lands on the fire command itself
+// during initial forwarding. Later impacts use full travel plus at least one
+// firing command of lead, since physics finds them after the command drain.
 float AntilagKnock(entity e, float dmg) {
     e.forward_knock = -1;
     if (!RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK))
@@ -1494,6 +1495,11 @@ float AntilagKnock(entity e, float dmg) {
         e.forward_knock = e.fire_cmd_time + ttime;
     else
         e.forward_knock = e.fire_cmd_time;   // on the fire command itself
+    // A later physics impact is discovered after this frame's commands.
+    // Leave the next command room to consume it without catch-up travel.
+    // Initial forwarding has no first_phys_time yet and keeps the fire rule.
+    if (e.first_phys_time)
+        e.forward_knock = e.fire_cmd_time + ttime + max(KNOCK_LEAD, e.self_knock_lead);
     knock_e.forward_knock = e.forward_knock;
     e.knock_org = e.origin;   // before the visual pullback below
 

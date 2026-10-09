@@ -164,6 +164,17 @@ const int DP_MOTIONS = 64;
 static DP_MotionSpan* dp_motion[DP_MAX];
 static int dp_motion_head[DP_MAX], dp_motion_count[DP_MAX];
 
+// How far two snapshots of one uninterrupted leg may disagree about its
+// clock.  Their stamps are floats of map time, whose spacing passes a tenth
+// of a millisecond at 17 minutes and doubles with each doubling after: a
+// fixed tolerance tight enough for the first minutes reads a continuous leg
+// as interrupted later on, and its earlier motion is dropped when the leg
+// ends.  At least four spacings of the stamp, capped well under the frame a
+// real block stalls for.
+static float DoorPred_ClockSlack(float t) {
+    return bound(.0001, t * 0.00000048, .005);
+}
+
 // Resumption carries the actual last held frame, even if that frame or the
 // first successful move was not sent. Seed a live leg from that sample;
 // RecordMotion then updates it or closes it at the incoming terminal state.
@@ -176,15 +187,16 @@ static void DoorPred_RecordResume(entity d) {
         return;
     // Admit only the same uninterrupted leg, or its completed endpoint.
     // A changed velocity or schedule cannot describe the missing interval.
+    float slack = DoorPred_ClockSlack(d.dn_tref);
     if (d.dn_state == STATE_UP || d.dn_state == STATE_DOWN) {
         if (d.dn_from != d.dn_resume_from || d.dn_dest != d.dn_resume_dest ||
-            fabs(d.dn_resume_elapsed + d.dn_tref - ref - d.dn_elapsed) > .0001 ||
-            fabs(d.dn_resume_elapsed + d.dn_resume_rem - d.dn_elapsed - d.dn_rem) > .0001)
+            fabs(d.dn_resume_elapsed + d.dn_tref - ref - d.dn_elapsed) > slack ||
+            fabs(d.dn_resume_elapsed + d.dn_resume_rem - d.dn_elapsed - d.dn_rem) > slack)
             return;
     } else if ((d.dn_resume_state == STATE_UP && d.dn_state != STATE_TOP) ||
                (d.dn_resume_state == STATE_DOWN && d.dn_state != STATE_BOTTOM) ||
                d.dn_org != d.dn_resume_dest ||
-               ref + d.dn_resume_rem > d.dn_tref + .0001) {
+               ref + d.dn_resume_rem > d.dn_tref + slack) {
         return;
     }
     if (d.dp_resume_seen == ref && d.dp_resume_epoch == epoch &&
@@ -206,8 +218,8 @@ static void DoorPred_RecordResume(entity d) {
             float continuous = (m->state == d.dn_resume_state &&
                 m->from == d.dn_resume_from && m->dest == d.dn_resume_dest &&
                 epoch >= m->tref &&
-                fabs(m->elapsed + epoch - m->tref - d.dn_resume_elapsed) < .0001 &&
-                fabs(m->elapsed + m->rem - d.dn_resume_elapsed - d.dn_resume_rem) < .0001);
+                fabs(m->elapsed + epoch - m->tref - d.dn_resume_elapsed) < slack &&
+                fabs(m->elapsed + m->rem - d.dn_resume_elapsed - d.dn_resume_rem) < slack);
             if (continuous) {
                 prev->end = max(prev->start, epoch);
                 prev->end_sample = FALSE;
@@ -258,12 +270,13 @@ static void DoorPred_RecordMotion(entity d) {
         DN_Motion* m = &prev->motion;
         float same_leg = (m->state == d.dn_state && m->from == d.dn_from &&
                           m->dest == d.dn_dest);
+        float slack = DoorPred_ClockSlack(d.dn_tref);
         float continuous = TRUE;
         if (same_leg && !m->held && (m->state == STATE_UP || m->state == STATE_DOWN)) {
             float ref = d.dn_held ? d.dn_hold_t : d.dn_tref;
             float elapsed = m->elapsed + ref - m->tref;
-            continuous = (fabs(elapsed - d.dn_elapsed) < .0001 &&
-                          elapsed <= m->elapsed + m->rem + .0001);
+            continuous = (fabs(elapsed - d.dn_elapsed) < slack &&
+                          elapsed <= m->elapsed + m->rem + slack);
         }
         if (same_leg && continuous && m->held == d.dn_held &&
             (!m->held || (m->hold_t == d.dn_hold_t && m->org == d.dn_org)) &&
@@ -271,6 +284,25 @@ static void DoorPred_RecordMotion(entity d) {
             DoorNet_LoadMotion(d, m);
             prev->end = d.dn_tref;
             return;
+        }
+        // Two holds can surround an unsent moving frame. Retain that gap
+        // only when the local-clock advance accounts for all of its world
+        // time, with the same leg and both poses agreeing with that clock.
+        // The separately recorded held spans keep their observed geometry.
+        if (same_leg && m->held && d.dn_held && d.dn_hold_t > m->tref &&
+            (m->state == STATE_UP || m->state == STATE_DOWN)) {
+            float leg = m->elapsed + m->rem;
+            if (leg > 0 &&
+                fabs(leg - d.dn_elapsed - d.dn_rem) < slack &&
+                fabs(m->elapsed + d.dn_hold_t - m->tref - d.dn_elapsed) < slack &&
+                vlen(m->org - m->from - (m->dest - m->from) * (m->elapsed / leg)) < .001 &&
+                vlen(d.dn_org - m->from - (m->dest - m->from) * (d.dn_elapsed / leg)) < .001) {
+                prev->start = m->tref;
+                prev->end = d.dn_hold_t;
+                prev->end_sample = prev->stopped = FALSE;
+                m->held = m->hold_t = 0;
+                PM_DoorHistoryChanged(slot, m->tref);
+            }
         }
         // Resumption is only confirmed at the received reference. Neither
         // this history nor a held span invents when an unseen release ran.

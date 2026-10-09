@@ -705,6 +705,7 @@ struct PM_Nudge {
     // A provisional unstamped rocket's delay after its firing command.
     // Absolute world estimates can move across commands when a snapshot arrives.
     float fire_delay, fire_ratio, initial_radius, initial_world_time;
+    vector initial_origin;
     float expire_frame, expire_time, expire_spawnseq;
 
     vector dash_vel;    // NT_DASH: the velocity it assigns
@@ -998,6 +999,7 @@ static PM_Nudge* find_nudge_slot() {
         n->src = 0;
         n->fire_clk = 0;
         n->fire_delay = n->fire_ratio = n->initial_radius = n->initial_world_time = 0;
+        n->initial_origin = '0 0 0';
         n->fired_seq = 0;
         n->cmd_due = 0;
         n->cmd_resolved = 0;
@@ -1296,7 +1298,24 @@ static float PM_InitialRadiusRatio(PM_Nudge* n, entity proj) {
     return points > 0 ? Damage_Scale(points, b.flags, proj.pm_fire_damage_flags) / points : 0;
 }
 
-static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
+// The world time a blast's visibility is traced at: when it was raised.
+// Grenades and other players' radius pushes carry a lead; our rockets use the
+// fire clock plus travel directly, and an own grenade's due has resolved to
+// its source command by the time it fires.  An initial radius knock was
+// decided while forwarding, at receipt.  `skew` is the command clock's lead
+// on the world clock where the due falls.
+static float PM_BlastWorldTime(PM_Nudge* n, float skew) {
+    if (n->initial_radius)
+        return n->initial_world_time;
+    float t = n->itime;
+    if (n->src_fpp == FPP_HANDGRENADE || !(n->blast.flags & KF_SELF))
+        t -= KNOCK_LEAD;
+    return t - skew;
+}
+
+// `command_end` is the firing command's clock, as the server's knock drain
+// reads `time`: the chain with any correction announced for this command.
+static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back, float command_end) {
     if (!PM_PushAllowed())
         return;
 
@@ -1311,8 +1330,7 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // The server's own-projectile push is recalculated in the due command,
     // so quad can expire during flight. Use the same command clock rather
     // than the current pickup bit or a flag captured when the shot fired.
-    if ((b.flags & KF_SELF) && pstate_server.super_damage_finished >
-        pm.interp_t + input_timelength)
+    if ((b.flags & KF_SELF) && pstate_server.super_damage_finished > command_end)
         b.flags |= KF_QUAD;
 
     float points = Knock_Points(&b, ent);
@@ -1322,23 +1340,16 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // A hit needs no line of sight to itself, and at contact range the trace is
     // as likely to find the surface behind us as open air.
     // A server-held push already passed its brush/world visibility test.
-    // Test the door when the blast was raised. Grenades and other players'
-    // radius pushes carry a lead; our rockets use the fire clock plus travel
-    // directly. An own grenade's due has resolved to its source command here.
+    // Test the door when the blast was raised, on this lineage's world clock.
     // Legacy sequence timing carries a duration, not an absolute clock.
-    float blast_cmd_time = nudge->itime;
-    if (nudge->initial_radius)
-        // Initial radius visibility is decided while forwarding, at receipt.
-        blast_cmd_time = nudge->fire_clk;
-    else if (nudge->nat == NA_SEQ || nudge->nat == NA_SEQTIME)
-        blast_cmd_time = pm.interp_t + input_timelength;
-    else if (nudge->src_fpp == FPP_HANDGRENADE || !(b.flags & KF_SELF))
-        blast_cmd_time -= KNOCK_LEAD;
-    float blast_world_time = blast_cmd_time - pstate_server.pmove.cmd_clock_skew;
-    if (nudge->initial_radius)
-        blast_world_time = nudge->initial_world_time;
+    float blast_world_time = PM_BlastWorldTime(nudge, pm.clock_skew);
+    if (!nudge->initial_radius && (nudge->nat == NA_SEQ || nudge->nat == NA_SEQTIME))
+        blast_world_time = command_end - pm.clock_skew;
+    // Native initial radius visibility uses the firing position. Its queued
+    // knock later recomputes falloff and direction, without another trace.
+    vector visibility_origin = nudge->initial_radius ? nudge->initial_origin : ent.origin;
     if (!nudge->has_authority_ratio && b.type != KNOCK_DIRECT &&
-        !PM_ExplosionReaches(b.src, ent.origin, blast_world_time, nudge->src_trace_hit))
+        !PM_ExplosionReaches(b.src, visibility_origin, blast_world_time, nudge->src_trace_hit))
         return;
 
     // The scaling chain the server runs in TF_T_Damage().  Both inputs are our
@@ -1385,7 +1396,7 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // away, so a line from one describes a push nobody saw.
     if (nudge->trace_seq != pm.seq && pm_final_pass) {
         nudge->trace_seq = pm.seq;
-        Knock_Trace(&b, ent, pm.seq, pm.interp_t + input_timelength, nudge->itime, moment, knock, nudge->src_no, clientcommandframe);
+        Knock_Trace(&b, ent, pm.seq, command_end, nudge->itime, moment, knock, nudge->src_no, clientcommandframe);
         rj_trace_until_seq = pm.seq + 30;
     }
 
@@ -1788,7 +1799,7 @@ static void PM_NudgeBounce(PM_Nudge* nudge, entity ent, float back, float comman
 
     if (nudge->trace_seq != pm.seq && pm_final_pass) {
         nudge->trace_seq = pm.seq;
-        Knock_Trace(&b, ent, pm.seq, pm.interp_t + input_timelength, nudge->itime,
+        Knock_Trace(&b, ent, pm.seq, command_end, nudge->itime,
                     points, ent.velocity - before, nudge->src_no, clientcommandframe);
     }
 
@@ -2102,6 +2113,7 @@ void PM_AddSimExplosion(float itime, entity ent) {
         if (initial_radius) {
             n->fire_ratio = PM_InitialRadiusRatio(n, ent);
             n->initial_world_time = ent.phys_door_fire_time;
+            n->initial_origin = ent.pm_fire_origin;
         }
     }
 }
@@ -2333,7 +2345,7 @@ static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, fl
                 if (n->blast.type == KNOCK_BOUNCE)
                     PM_NudgeBounce(n, ent, back, eitime);
                 else
-                    PM_NudgeExplosion(n, ent, back);
+                    PM_NudgeExplosion(n, ent, back, eitime);
                 break;
             }
         }
@@ -4005,14 +4017,7 @@ static float PM_DoorUnconfirmedVisibilityNeeded(float until) {
         // Legacy sequence/duration anchors obtain their clock in replay.
         if (n->nat == NA_SEQ || n->nat == NA_SEQTIME)
             return TRUE;
-        float blast_time = n->itime;
-        if (n->initial_radius)
-            blast_time = n->fire_clk;
-        else if (n->src_fpp == FPP_HANDGRENADE || !(n->blast.flags & KF_SELF))
-            blast_time -= KNOCK_LEAD;
-        float world_time = n->initial_radius ? n->initial_world_time
-                                             : blast_time - pstate_server.pmove.cmd_clock_skew;
-        if (world_time <= until)
+        if (PM_BlastWorldTime(n, pstate_server.pmove.cmd_clock_skew) <= until)
             return TRUE;
     }
     return FALSE;

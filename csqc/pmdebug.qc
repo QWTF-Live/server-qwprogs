@@ -27,11 +27,16 @@ struct PMD_Entry {
     float seq;
     vector pre_org;   // where this command's move started
     vector org, vel;
-    // Preserve the earliest completed simulation too. Later replays can learn
+    // Preserve the earliest movement simulation too. Later replays can learn
     // about a push and overwrite the error before its server record arrives.
-    // This includes cache construction; it is not a record of rendered views.
+    // This includes cache construction before weapon actions have run.
     vector first_org, first_vel;
     float first_onground, first_waterlevel, first_msec;
+    // The first replay after weapon actions, including any push they created.
+    // Cache construction and PM_SyncTo run movement before those actions.
+    float action_used;
+    vector action_org, action_vel;
+    float action_onground, action_waterlevel, action_msec;
     float onground, waterlevel;
     float buttons, msec;
     vector move;
@@ -77,6 +82,8 @@ static float pmd_seen;          // said so once, when the first record matched
 static float pmd_sumpos, pmd_maxpos, pmd_sumvel, pmd_maxvel;
 static float pmd_stepdiff, pmd_summsec, pmd_maxmsec;
 static float pmd_firstbad, pmd_firstpos, pmd_firstvel;
+static float pmd_actionmatched, pmd_actionmissing, pmd_actionbad;
+static float pmd_actionpos, pmd_actionvel;
 
 // The completed command boundary actually used to start the pending camera
 // move. This is captured only by PM_UpdateView, after weapon prediction, and
@@ -120,6 +127,24 @@ void PMD_ViewBase(float seq, vector org, vector vel, float onground,
 }
 
 void PMD_EndView(vector org, vector vel, float msec) {
+    // Movement for this view runs after WP_ClientThink. Retain its journal
+    // endpoints even when a cached boundary does not get a new PMD_Record.
+    // Unlike the view base, this covers every completed command in the replay.
+    if (pmd_viewpass && !pmd_norecord) {
+        float begin = max(pstate_server.seq + 1, clientcommandframe - PMD_NJOURNAL);
+        for (float seq = begin; seq < clientcommandframe; seq++) {
+            PMD_Entry* e = PMD_EntryFor(seq);
+            if (!e->used || e->seq != seq || e->spawn_gen != game_state.spawn_gen ||
+                e->action_used)
+                continue;
+            e->action_org = e->org;
+            e->action_vel = e->vel;
+            e->action_onground = e->onground;
+            e->action_waterlevel = e->waterlevel;
+            e->action_msec = e->msec;
+            e->action_used = TRUE;
+        }
+    }
     pmd_viewpass = FALSE;
     if (!pmd_view.used)
         return;
@@ -223,6 +248,7 @@ void PMD_Record(float seq, vector pre_org, vector org, vector vel, float ongroun
         e->first_onground = onground;
         e->first_waterlevel = waterlevel;
         e->first_msec = input_timelength * 1000;
+        e->action_used = FALSE;
     }
     e->used = TRUE;
     e->seq = seq;
@@ -264,6 +290,10 @@ static void PMD_Context(float seq) {
 void PMD_Reset() {
     pmd_matched = pmd_bad = 0;
     pmd_firstbad = pmd_firstpos = pmd_firstvel = 0;
+    pmd_actionmatched = pmd_actionmissing = pmd_actionbad = 0;
+    pmd_actionpos = pmd_actionvel = 0;
+    for (float k = 0; k < PMD_NJOURNAL; k++)
+        PMD_EntryFor(k)->action_used = FALSE;
     pmd_viewmatched = pmd_viewbad = pmd_viewpos = pmd_viewvel = 0;
     pmd_viewmissing = pmd_viewrides = pmd_viewframes = 0;
     pmd_view.used = FALSE;
@@ -328,6 +358,24 @@ void PMD_ServerRecord(float seq, vector pre_org, vector org, vector vel, float o
         pmd_firstbad++;
     pmd_firstpos = max(pmd_firstpos, first_pos);
     pmd_firstvel = max(pmd_firstvel, first_vel);
+    if (e->action_used) {
+        float action_pos = vlen(e->action_org - org);
+        float action_vel = vlen(e->action_vel - vel);
+        float action_bad = !(action_pos <= CVARF(fopmd_poserr)) ||
+            !(action_vel <= CVARF(fopmd_velerr)) ||
+            e->action_onground != onground || e->action_waterlevel != waterlevel ||
+            !(fabs(e->action_msec - msec) <= 0.01);
+        pmd_actionmatched++;
+        pmd_actionbad += action_bad;
+        pmd_actionpos = max(pmd_actionpos, action_pos);
+        pmd_actionvel = max(pmd_actionvel, action_vel);
+        if (action_bad && CVARF(fopm_debug))
+            printf("pmd after weapons %i MISS dpos=%.3f dvel=%.2f ground=%g/%g water=%g/%g\n",
+                   (int)seq, action_pos, action_vel, e->action_onground, onground,
+                   e->action_waterlevel, waterlevel);
+    } else {
+        pmd_actionmissing++;
+    }
     pmd_matched++;
     if (!pmd_seen && CVARF(fopm_debug)) {
         pmd_seen = TRUE;
@@ -424,8 +472,12 @@ void PMD_Dump() {
            pmd_worstpos, (int)pmd_worstseq, pmd_worstvel);
     printf("  steady state: pos mean %.3fu max %.3fu | vel mean %.2f max %.2f\n",
            pmd_sumpos / pmd_matched, pmd_maxpos, pmd_sumvel / pmd_matched, pmd_maxvel);
-    printf("  first completed replay: %i frames over thresholds | pos max %.3fu | vel max %.2f\n",
+    printf("  first movement replay: %i frames over thresholds | pos max %.3fu | vel max %.2f\n",
            (int)pmd_firstbad, pmd_firstpos, pmd_firstvel);
+    printf("  first after weapons: %i matched, %i over thresholds | pos max %.3fu | vel max %.2f\n",
+           (int)pmd_actionmatched, (int)pmd_actionbad, pmd_actionpos, pmd_actionvel);
+    printf("  after-weapons coverage: %i matched commands had no retained sample\n",
+           (int)pmd_actionmissing);
     printf("  first view base: %i matched, %i over thresholds | pos max %.3fu | vel max %.2f\n",
            (int)pmd_viewmatched, (int)pmd_viewbad, pmd_viewpos, pmd_viewvel);
     printf("  view coverage: %i render samples, %i commands with no retained render sample, %i pusher records excluded\n",

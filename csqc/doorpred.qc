@@ -345,10 +345,9 @@ static void DoorPred_ClearMotion(int slot) {
 
 void PM_DoorPushSnapshot(entity d);
 void PM_DoorFlightChanged();
+void PM_DoorOwnFlightChanged();
 
 .float dp_detached, dp_retire_t, dp_retire_seq, dp_retire_gen;
-.float dp_trace_solid;
-static float dp_move_scope;
 float PM_DoorMoveAlive(entity d, float t);
 float PM_DoorHistoryNeeded(entity d);
 
@@ -821,7 +820,8 @@ static float DoorPred_Phase(float i, entity d, float t) {
 // (receipt time during catch-up), then restore the rendered positions. These
 // scopes must not nest; they change neither schedules nor replay trigger lineage.
 .vector dp_trace_org;
-.float dp_trace_moved;
+.float dp_trace_solid, dp_trace_moved;
+static float dp_move_scope;     // the scope is a movement command's (DoorPred_BeginMove)
 
 void DoorPred_MoveForTrace(float t, vector from = '0 0 0', vector to = '0 0 0',
                            float bounded = FALSE, float trace_hit = 0, float dimension_filter = FALSE) {
@@ -921,6 +921,7 @@ void DoorPred_BrushTouches(entity ent) {
 // after each movement step. Crossing a field without ending in it does not
 // fire it. Mirror door_trigger_touch and the field's one-second debounce.
 void DoorPred_Touch(entity ent, float t) {
+    float flight_changed = FALSE;
     const vector margin = '1 1 1';  // the engine grows both boxes a unit when linking
     for (float i = 0; i < DP_MAX; i++) {
         entity d = dp_door[i];
@@ -939,16 +940,21 @@ void DoorPred_Touch(entity ent, float t) {
         if (ph == STATE_BOTTOM || ph == STATE_DOWN) {
             if (!dp_pred_t[i]) {
                 dp_pred_t[i] = t;
+                flight_changed = TRUE;
                 if (CVARF(pm_doorsdebug) && dp_debug_seq)
                     printf("DPT seq=%.0f t=%.4f door=%.0f opens from %v\n",
                            dp_debug_seq, t, d.dn_doornum, DoorPred_Pos(i, d, t));
             }
         } else if (ph == STATE_TOP && d.dn_wait >= 0) {
             float later = DoorNet_OnFrame(t, d.dn_wait);
-            if (later > dp_pred_close[i])
+            if (later > dp_pred_close[i]) {
                 dp_pred_close[i] = later;
+                flight_changed = TRUE;
+            }
         }
     }
+    if (flight_changed)
+        PM_DoorOwnFlightChanged();
 }
 
 float DoorPred_Active() {

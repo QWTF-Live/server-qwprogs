@@ -481,6 +481,7 @@ static void PM_SavePMS(PMS_Data *pmsd) {
 }
 
 static void PM_ActivatePMS(PMS_Data *pmsd) {
+    float door_flight_changed = FALSE;
     entity ent = pm.ent;
     ent.origin = pmsd->org;
     ent.velocity = pmsd->vel;
@@ -522,11 +523,15 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     pm.ride_t = pmsd->ride_t;
     pm.ride_hz = pmsd->ride_hz;
     for (float j = 0; j < DP_MAX; j++) {
+        if (dp_pred_t[j] != pmsd->dp_t[j] || dp_pred_close[j] != pmsd->dp_close[j])
+            door_flight_changed = TRUE;
         dp_pred_t[j] = pmsd->dp_t[j];
         dp_pred_close[j] = pmsd->dp_close[j];
         dp_pred_ready[j] = pmsd->dp_ready[j];
     }
     pm.active_pmsd = pmsd;
+    if (door_flight_changed)
+        PM_DoorOwnFlightChanged();
 };
 
 // Riding a pusher.
@@ -1108,6 +1113,15 @@ void PM_DoorFlightChanged() {
         PM_RefreshProjectileForecast(e);
     for (entity e = predicted_projectiles; e; e = e.pred_next)
         PM_RefreshProjectileForecast(e);
+}
+
+// A replay can restore its own opening after drawing forecast the projectile
+// against the last Native door snapshot. Rebuild that provisional flight with
+// the local schedule before caching movement that consumes its blast.
+void PM_DoorOwnFlightChanged() {
+    if (!PM_Enabled() || pmd_norecord)
+        return;
+    PM_DoorFlightChanged();
 }
 
 static void PM_RemoveSelfNudges() {

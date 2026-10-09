@@ -704,7 +704,7 @@ struct PM_Nudge {
     float nat, seq, itime;
     // A provisional unstamped rocket's delay after its firing command.
     // Absolute world estimates can move across commands when a snapshot arrives.
-    float fire_delay, fire_ratio;
+    float fire_delay, fire_ratio, initial_radius, initial_world_time;
     float expire_frame, expire_time, expire_spawnseq;
 
     vector dash_vel;    // NT_DASH: the velocity it assigns
@@ -997,7 +997,7 @@ static PM_Nudge* find_nudge_slot() {
         n->src_no = 0;
         n->src = 0;
         n->fire_clk = 0;
-        n->fire_delay = n->fire_ratio = 0;
+        n->fire_delay = n->fire_ratio = n->initial_radius = n->initial_world_time = 0;
         n->fired_seq = 0;
         n->cmd_due = 0;
         n->cmd_resolved = 0;
@@ -1327,14 +1327,16 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // directly. An own grenade's due has resolved to its source command here.
     // Legacy sequence timing carries a duration, not an absolute clock.
     float blast_cmd_time = nudge->itime;
-    if (nudge->fire_delay)
+    if (nudge->initial_radius)
         // Initial radius visibility is decided while forwarding, at receipt.
-        blast_cmd_time -= nudge->fire_delay;
+        blast_cmd_time = nudge->fire_clk;
     else if (nudge->nat == NA_SEQ || nudge->nat == NA_SEQTIME)
         blast_cmd_time = pm.interp_t + input_timelength;
     else if (nudge->src_fpp == FPP_HANDGRENADE || !(b.flags & KF_SELF))
         blast_cmd_time -= KNOCK_LEAD;
     float blast_world_time = blast_cmd_time - pstate_server.pmove.cmd_clock_skew;
+    if (nudge->initial_radius)
+        blast_world_time = nudge->initial_world_time;
     if (!nudge->has_authority_ratio && b.type != KNOCK_DIRECT &&
         !PM_ExplosionReaches(b.src, ent.origin, blast_world_time, nudge->src_trace_hit))
         return;
@@ -1375,7 +1377,7 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // falloff again at the due command. Use that same ratio when supplied.
     if (nudge->has_authority_ratio)
         moment = Class_ScaleMoment(WP_PlayerClass(), points * nudge->authority_ratio);
-    else if (nudge->fire_delay)
+    else if (nudge->initial_radius)
         moment = Class_ScaleMoment(WP_PlayerClass(), points * nudge->fire_ratio);
     vector knock = Knock_Velocity(&b, ent, moment);
 
@@ -1432,7 +1434,7 @@ void PM_ParseHeldBlast() {
     // may only have queued the blast after that command had finished.
     cache_invalidated = nudges_added = have_active_nudges = TRUE;
     n->fired_seq = n->expire_frame = 0;
-    n->fire_delay = 0;
+    n->fire_delay = n->initial_radius = 0;
     n->cmd_due = cmd_due;
     n->cmd_resolved = 0;
     pm.nudge_fired[(int)nudge_i(n)] = 0;
@@ -1942,6 +1944,11 @@ void PM_AddSimExplosion(float itime, entity ent) {
     }
 
     float impact_time = itime;
+    float initial_radius = !ent.entnum && ent.created_seq &&
+        ent.fpp.index == FPP_ROCKET && ktype == KNOCK_RADIUS &&
+        !RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
+        ent.fire_cmd_time > 0 && ent.phys_forward_end &&
+        impact_time <= ent.phys_forward_end;
     float seq = 0, nat = NA_ITIME, fire_delay = 0;
     if (ent.owner == pengine.player_ent)
     {
@@ -2091,8 +2098,11 @@ void PM_AddSimExplosion(float itime, entity ent) {
     PM_Nudge* n = PM_AddNudgeExplosion(nat, seq, itime, ent, dmg, src, ktype);
     if (n && !n->has_held_schedule && !n->has_authority_ratio) {
         n->fire_delay = fire_delay;
-        if (fire_delay)
+        n->initial_radius = initial_radius;
+        if (initial_radius) {
             n->fire_ratio = PM_InitialRadiusRatio(n, ent);
+            n->initial_world_time = ent.phys_door_fire_time;
+        }
     }
 }
 
@@ -3996,11 +4006,13 @@ static float PM_DoorUnconfirmedVisibilityNeeded(float until) {
         if (n->nat == NA_SEQ || n->nat == NA_SEQTIME)
             return TRUE;
         float blast_time = n->itime;
-        if (n->fire_delay)
-            blast_time -= n->fire_delay;
+        if (n->initial_radius)
+            blast_time = n->fire_clk;
         else if (n->src_fpp == FPP_HANDGRENADE || !(n->blast.flags & KF_SELF))
             blast_time -= KNOCK_LEAD;
-        if (blast_time - pstate_server.pmove.cmd_clock_skew <= until)
+        float world_time = n->initial_radius ? n->initial_world_time
+                                             : blast_time - pstate_server.pmove.cmd_clock_skew;
+        if (world_time <= until)
             return TRUE;
     }
     return FALSE;

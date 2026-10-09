@@ -63,11 +63,21 @@ static int dp_hold_head[DP_MAX], dp_hold_count[DP_MAX];
 void PM_DoorHistoryChanged(int slot, float from);
 
 static void DoorPred_RecordHeld(entity d) {
-    if (!d.dn_held)
+    if (!d.dn_held && !d.dn_resume_tref)
         return;
     int slot = (int)d.dp_slot - 1;
     float epoch = d.dn_hold_t, end = d.dn_tref, state = d.dn_state;
     vector org = d.dn_org;
+    if (!d.dn_held) {
+        if (d.dn_resume_tref > d.dn_tref ||
+            d.dn_resume_hold_t > d.dn_resume_tref ||
+            (d.dn_resume_state != STATE_UP && d.dn_resume_state != STATE_DOWN))
+            return;
+        epoch = d.dn_resume_hold_t;
+        end = d.dn_resume_tref;
+        state = d.dn_resume_state;
+        org = d.dn_resume_org;
+    }
     int head = dp_hold_head[slot];
     DP_HeldSpan* spans = dp_holds[slot];
     if (!spans) {
@@ -153,6 +163,82 @@ static void DoorPred_ClearHeld(int slot) {
 const int DP_MOTIONS = 64;
 static DP_MotionSpan* dp_motion[DP_MAX];
 static int dp_motion_head[DP_MAX], dp_motion_count[DP_MAX];
+
+// Resumption carries the actual last held frame, even if that frame or the
+// first successful move was not sent. Seed a live leg from that sample;
+// RecordMotion then updates it or closes it at the incoming terminal state.
+.float dp_resume_seen, dp_resume_epoch;
+.int dp_resume_serial;
+static void DoorPred_RecordResume(entity d) {
+    float ref = d.dn_resume_tref, epoch = d.dn_resume_hold_t;
+    if (!ref || ref > d.dn_tref || epoch > ref || d.dn_resume_rem <= 0 ||
+        (d.dn_resume_state != STATE_UP && d.dn_resume_state != STATE_DOWN))
+        return;
+    // Admit only the same uninterrupted leg, or its completed endpoint.
+    // A changed velocity or schedule cannot describe the missing interval.
+    if (d.dn_state == STATE_UP || d.dn_state == STATE_DOWN) {
+        if (d.dn_from != d.dn_resume_from || d.dn_dest != d.dn_resume_dest ||
+            fabs(d.dn_resume_elapsed + d.dn_tref - ref - d.dn_elapsed) > .0001 ||
+            fabs(d.dn_resume_elapsed + d.dn_resume_rem - d.dn_elapsed - d.dn_rem) > .0001)
+            return;
+    } else if ((d.dn_resume_state == STATE_UP && d.dn_state != STATE_TOP) ||
+               (d.dn_resume_state == STATE_DOWN && d.dn_state != STATE_BOTTOM) ||
+               d.dn_org != d.dn_resume_dest ||
+               ref + d.dn_resume_rem > d.dn_tref + .0001) {
+        return;
+    }
+    if (d.dp_resume_seen == ref && d.dp_resume_epoch == epoch &&
+        d.dp_resume_serial == d.dn_serial)
+        return;
+    d.dp_resume_seen = ref;
+    d.dp_resume_epoch = epoch;
+    d.dp_resume_serial = d.dn_serial;
+    int slot = (int)d.dp_slot - 1, head = dp_motion_head[slot];
+    DP_MotionSpan* spans = dp_motion[slot];
+    if (!spans) {
+        spans = memalloc(sizeof(DP_MotionSpan) * DP_MOTIONS);
+        dp_motion[slot] = spans;
+    }
+    if (dp_motion_count[slot]) {
+        DP_MotionSpan* prev = &spans[(head - 1) & 63];
+        DN_Motion* m = &prev->motion;
+        if (!m->held) {
+            float continuous = (m->state == d.dn_resume_state &&
+                m->from == d.dn_resume_from && m->dest == d.dn_resume_dest &&
+                epoch >= m->tref &&
+                fabs(m->elapsed + epoch - m->tref - d.dn_resume_elapsed) < .0001 &&
+                fabs(m->elapsed + m->rem - d.dn_resume_elapsed - d.dn_resume_rem) < .0001);
+            if (continuous) {
+                prev->end = max(prev->start, epoch);
+                prev->end_sample = FALSE;
+            } else {
+                // Keep only motion already confirmed before an unseen pause.
+                prev->end = m->tref;
+                prev->end_sample = TRUE;
+            }
+        } else {
+            prev->end = ref;
+            prev->end_sample = FALSE;
+        }
+    }
+    DP_MotionSpan* h = &spans[head & 63];
+    h->start = ref;
+    h->end = ref;
+    h->end_sample = FALSE;
+    h->stopped = FALSE;
+    DN_Motion* resume = &h->motion;
+    resume->tref = ref;
+    resume->state = d.dn_resume_state;
+    resume->held = resume->hold_t = resume->close = 0;
+    resume->org = d.dn_resume_org;
+    resume->from = d.dn_resume_from;
+    resume->dest = d.dn_resume_dest;
+    resume->elapsed = d.dn_resume_elapsed;
+    resume->rem = d.dn_resume_rem;
+    dp_motion_head[slot] = head + 1;
+    dp_motion_count[slot] = min(dp_motion_count[slot] + 1, DP_MOTIONS);
+    PM_DoorHistoryChanged(slot, ref);
+}
 
 static void DoorPred_RecordMotion(entity d) {
     int slot = (int)d.dp_slot - 1;
@@ -549,37 +635,29 @@ void DoorPred_PruneHistory() {
     }
 }
 
+// The companion is leaving us, and the engine frees it after this.  The slot
+// keeps a copy of its brush and schedule for the commands and flights that
+// still have to meet the door where it was.
 void DoorPred_Removed() {
-    if (self.dp_slot) {
-        int slot = (int)self.dp_slot - 1;
-        entity retained = spawn();
-        copyentity(self, retained);
-        retained.dp_detached = TRUE;
-        retained.classname = "door_history";
-        retained.solid = SOLID_NOT;
-        retained.removefunc = __NULL__;
-        retained.drawmask = 0;
-        setorigin(retained, retained.origin);
-        dp_door[slot] = retained;
-        DoorPred_ApplyRetirement(retained);
-        PM_DoorHistoryChanged(slot, 0);
-        PM_DoorFlightChanged();
-        self.dp_slot = 0;
+    if (!self.dp_slot)
         return;
-    }
-
-}
-
-void DoorPred_NewEntity() {
-    // Keep the old model and motion before a reused entity's fields are read.
-    if (self.dp_slot)
-        DoorPred_Removed();
-    self.dp_detached = self.dp_retire_t = self.dp_retire_seq = self.dp_retire_gen = 0;
-    self.dp_cfrom = self.dp_cgen = self.dp_clast = self.dp_chave = 0;
+    int slot = (int)self.dp_slot - 1;
+    entity retained = spawn();
+    copyentity(self, retained);
+    retained.dp_detached = TRUE;
+    retained.classname = "door_history";
+    retained.solid = SOLID_NOT;
+    retained.removefunc = __NULL__;
+    retained.drawmask = 0;
+    setorigin(retained, retained.origin);
+    dp_door[slot] = retained;
+    DoorPred_ApplyRetirement(retained);
+    PM_DoorHistoryChanged(slot, 0);
+    PM_DoorFlightChanged();
+    self.dp_slot = 0;
 }
 
 void DoorPred_Updated(entity d, float isnew, float sf) {
-    float reattached = FALSE;
     if (!d.dp_slot) {
         for (int slot = 0; slot < DP_MAX; slot++) {
             entity previous = dp_door[slot];
@@ -609,7 +687,6 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
                 previous.solid = SOLID_NOT;
                 setorigin(previous, previous.origin);
             }
-            reattached = TRUE;
             PM_DoorHistoryChanged(slot, 0);
             break;
         }
@@ -643,12 +720,9 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         if (CVARF(pm_doorsdebug))
             printf("doorpred: door %.0f predicted (slot %.0f)\n", d.dn_doornum, i);
     }
-    if (isnew && !reattached) {
-        DoorPred_ClearHeld(d.dp_slot - 1);
-        DoorPred_ClearMotion(d.dp_slot - 1);
-    }
     if (sf & DN_MOTION) {
         DoorPred_RecordHeld(d);
+        DoorPred_RecordResume(d);
         DoorPred_RecordMotion(d);
     }
     if (sf & DN_STATIC)

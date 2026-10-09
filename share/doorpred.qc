@@ -18,9 +18,10 @@
 enumflags {
     DN_STATIC,  // model, bounds, travel, the trigger field
     DN_MOTION,  // where it is and the leg it is on, at a server time
-    DN_FIRES,   // per-viewer trigger, movement and brush-touch eligibility
+    DN_FIRES,   // per-viewer trigger, movement and brush-touch eligibility; the solid mask
     DN_HELD,    // motion modifier: blocked on its current leg, with hold start
     DN_PUSH,    // motion modifier: this viewer's pending native door impulse
+    DN_RESUME,  // motion modifier: the last held frame before this leg resumed
 };
 const float DN_ALL = DN_STATIC | DN_MOTION | DN_FIRES;
 
@@ -43,6 +44,11 @@ enumflags { DNP_FIRES, DNP_COLLIDES, DNP_TOUCHES };
 .float dn_close;                // a door at the top: server time it starts down, 0 if never
 .float dn_fieldready;           // server time the field will fire again (its debounce)
 .float dn_held;                 // a native block stopped its clock on this leg
+// The actual last held sample, retained through this resumption until a new
+// leg or block replaces it. Local elapsed/remaining time describe its leg.
+.float dn_resume_tref, dn_resume_hold_t, dn_resume_state;
+.vector dn_resume_org, dn_resume_from, dn_resume_dest;
+.float dn_resume_elapsed, dn_resume_rem;
 .float dn_hold_t;               // world time the current hold began
 .float dn_push_seq, dn_push_gen, dn_push_onground;
 .vector dn_push;                // accumulated native impulse before dn_push_seq
@@ -181,20 +187,20 @@ float DoorNet_ServerPhase(entity d, float t, float close_at) {
 #define DCOMM(_type, _field) Write##_type(MSG_ENTITY, self.##_field)
 float DoorNet_Write(float sf) {
     sf &= DN_ALL;
-    if ((sf & DN_MOTION) && self.dn_held)
-        sf |= DN_HELD;
-    if (sf & DN_MOTION)
+    if (sf & DN_MOTION) {
+        if (self.dn_held)
+            sf |= DN_HELD;
+        else if (self.dn_resume_tref)
+            sf |= DN_RESUME;
         if (self.dn_push_seq)
             sf |= DN_PUSH;
+    }
     WriteByte(MSG_ENTITY, ENT_DOOR);
     WriteByte(MSG_ENTITY, sf);
 #else
 #define DCOMM(_type, _field) self.##_field = Read##_type()
 void DoorPred_Updated(entity d, float isnew, float sf);
-void DoorPred_NewEntity();
 void EntUpdate_Door(float isnew) {
-    if (isnew)
-        DoorPred_NewEntity();
     float sf = ReadByte();
 #endif
     if (sf & DN_STATIC) {
@@ -231,6 +237,19 @@ void EntUpdate_Door(float isnew) {
         DCOMM(Float, dn_rem);
         DCOMM(Float, dn_close);
         DCOMM(Float, dn_fieldready);
+#ifdef CSQC
+        self.dn_resume_tref = 0;
+#endif
+        if (sf & DN_RESUME) {
+            DCOMM(Float, dn_resume_tref);
+            DCOMM(Float, dn_resume_hold_t);
+            DCOMM(Byte, dn_resume_state);
+            DCOMMV(dn_resume_org);
+            DCOMMV(dn_resume_from);
+            DCOMMV(dn_resume_dest);
+            DCOMM(Float, dn_resume_elapsed);
+            DCOMM(Float, dn_resume_rem);
+        }
 #ifdef CSQC
         self.dn_push_seq = self.dn_push_gen = 0;
         self.dn_push_onground = 0;

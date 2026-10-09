@@ -12,7 +12,7 @@
 // the engine's to do, so it stays an engine entity.
 
 static int dn_next_serial;
-static float dn_frame_end;
+static float dn_frame_end, dn_frame_start, dn_previous_start;
 
 .entity dn_net;         // a door: its companion
 .entity dn_door;        // a companion: its door
@@ -122,6 +122,15 @@ static float DoorNet_TouchAllowed(entity field, entity viewer) {
     return Activated(field, viewer);
 }
 
+// Capture can run after the first successful frame, before Frame observes
+// the release. Both paths retain the same actual last held frame boundary.
+static void DoorNet_RecordResume(entity d, float last_held) {
+    if (!d.dn_resume_tref && d.dn_resume_rem > 0 &&
+        (d.dn_resume_state == STATE_UP || d.dn_resume_state == STATE_DOWN) &&
+        last_held >= d.dn_resume_hold_t)
+        d.dn_resume_tref = last_held;
+}
+
 // A snapshot can be built between physical frames, after a player command.
 // The linked pose and local pusher clock still belong to the last completed
 // frame, whose boundary StartFrame captured before its physics ran.
@@ -146,10 +155,18 @@ static void DoorNet_Capture(entity n, entity d, entity viewer) {
     n.dn_tref = dn_frame_end;
     n.dn_state = d.state;
     n.dn_org = d.origin;
-    n.dn_held = FALSE;
-    if (d.dn_stalled && d.ltime <= d.dn_block_ltime)
-        n.dn_held = TRUE;
+    n.dn_held = (d.dn_stalled && d.ltime <= d.dn_block_ltime);
     n.dn_hold_t = d.dn_block_world;
+    if (d.dn_stalled && !n.dn_held)
+        DoorNet_RecordResume(d, dn_frame_start);
+    n.dn_resume_tref = d.dn_resume_tref;
+    n.dn_resume_hold_t = d.dn_resume_hold_t;
+    n.dn_resume_state = d.dn_resume_state;
+    n.dn_resume_org = d.dn_resume_org;
+    n.dn_resume_from = d.dn_resume_from;
+    n.dn_resume_dest = d.dn_resume_dest;
+    n.dn_resume_elapsed = d.dn_resume_elapsed;
+    n.dn_resume_rem = d.dn_resume_rem;
     float speed = vlen(d.velocity);
     if (speed > 0 && d.think == SUB_CalcMoveDone && d.nextthink > d.ltime) {
         n.dn_from = d.dn_legfrom;
@@ -208,6 +225,7 @@ void DoorNet_Changed() {
 // doors.qc, as a leg starts: what DoorNet_Capture measures the leg from.
 void DoorNet_LegStart() {
     self.dn_stalled = FALSE;  // a blocked door that reversed has a new live leg
+    self.dn_resume_tref = self.dn_resume_rem = 0;
     self.dn_legfrom = self.origin;
     DoorNet_Changed();
 }
@@ -215,10 +233,21 @@ void DoorNet_LegStart() {
 void DoorNet_Blocked() {
     if (!self.dn_stalled || self.ltime > self.dn_block_ltime) {
         self.dn_block_world = time;
+        self.dn_resume_tref = 0;
         DoorNet_Changed();
     }
     self.dn_stalled = TRUE;
     self.dn_block_ltime = self.ltime;
+    // Native has already restored the pusher before calling blocked. Retain
+    // its actual held geometry and clock, before damage can change the leg.
+    self.dn_resume_hold_t = self.dn_block_world;
+    self.dn_resume_state = self.state;
+    self.dn_resume_org = self.origin;
+    self.dn_resume_from = self.dn_legfrom;
+    self.dn_resume_dest = self.finaldest;
+    float speed = vlen(self.velocity);
+    self.dn_resume_elapsed = speed > 0 ? vlen(self.origin - self.dn_legfrom) / speed : 0;
+    self.dn_resume_rem = max(0, self.nextthink - self.ltime);
 }
 
 // The players a policy is computed for, listed once a frame and shared by
@@ -333,6 +362,7 @@ void DoorNet_Frame() {
         entity d = c.dn_door;
         DoorNet_CheckPolicy(c, d);
         if (d.dn_stalled && d.ltime > d.dn_block_ltime) {
+            DoorNet_RecordResume(d, dn_previous_start);
             c.SendFlags |= DN_MOTION;
             d.dn_stalled = FALSE;
         }
@@ -367,6 +397,8 @@ void DoorNet_ConsumePush() {
 void DoorNet_BeginFrame() {
     // Entity thinks can warp time back within this frame. Geometry changes
     // become the world's next linked state, at its end, rather than that think.
+    dn_previous_start = dn_frame_start;
+    dn_frame_start = time;
     dn_frame_end = time + frametime;
 }
 

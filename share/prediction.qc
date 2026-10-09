@@ -1779,6 +1779,14 @@ void FOProj_Finalize(entity mis) {
     // fall back to counting outstanding commands as fixed 77 FPS frames,
     // which leaves their collisions behind the server at low client FPS.
     Proj_StampViewers(mis);
+    // A rocket fired by this command has an exact owner clock already.
+    // Other viewers and shots raised outside a command retain the world sample.
+    if (cmd_real_time && self == mis.owner && self.classname == "player" &&
+        fpp_type == FPP_ROCKET) {
+        float slot = PlayerSlot(self);
+        if (slot >= 0)
+            mis.proj_cmd_base[slot] = time;
+    }
 #endif
     // We explicitly do not use newmis.  Newmis internally implements a fixed
     // 50m forward of physics handling (equivalent to our projection below)

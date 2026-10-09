@@ -1021,6 +1021,12 @@ static PM_Nudge* find_nudge_slot() {
 
 .PM_Nudge* nudge;
 
+// Native supplies a creation pair for ordinary owner radius knocks too.
+static float PM_OwnRadiusProjectile(entity ent) {
+    return ent.entnum && pengine.player_ent && ent.owner == pengine.player_ent &&
+           !ent.has_fire_clock && ent.has_cmd_base && ent.fpp.index == FPP_ROCKET;
+}
+
 // An impact or grenade expiry forecast is provisional until confirmed.
 // A new door leg or projectile position can contradict it. Retire its effect
 // and rebuild the flight from its anchor, including after drawing has advanced
@@ -1034,7 +1040,7 @@ void PM_ResetProjectileForecast(entity ent, float context_changed = FALSE) {
     if (ent.entnum) {
         // A source update can turn an owned flight into a remote one. It
         // still has to retract the old provisional impact and its clock.
-        if ((!context_changed && !ent.has_fire_clock && !grenade) ||
+        if ((!context_changed && !ent.has_fire_clock && !PM_OwnRadiusProjectile(ent) && !grenade) ||
             ent.forward_knock || !ent.s_time)
             return;
     } else {
@@ -1111,6 +1117,10 @@ void PM_DoorFlightChanged() {
     for (entity e = findfloat(world, has_fire_clock, TRUE); e;
          e = findfloat(e, has_fire_clock, TRUE))
         PM_RefreshProjectileForecast(e);
+    for (entity e = findfloat(world, has_cmd_base, TRUE); e;
+         e = findfloat(e, has_cmd_base, TRUE))
+        if (PM_OwnRadiusProjectile(e))
+            PM_RefreshProjectileForecast(e);
     for (entity e = predicted_projectiles; e; e = e.pred_next)
         PM_RefreshProjectileForecast(e);
 }
@@ -1873,19 +1883,15 @@ void PM_AddSimExplosion(float itime, entity ent) {
                  time, ent.fpp.index, itime, ent.forward_knock, ent.s_time, ent.created_seq);
         rj_trace(" svt=%.3f ccf=%.0f org=%v\n", pstate_server.server_time, clientcommandframe, ent.origin);
     }
-    // Until impact announces a due, an own copy needs the server's fire/flight
-    // pair. The snapshot's position clock alone would date its knock early.
+    // Own copies need the explicit fire pair or the ordinary radius creation
+    // pair. A position clock alone cannot date the pending knock.
     if (ent.entnum && ent.owner == pengine.player_ent && !ent.forward_knock &&
-        !ent.has_fire_clock)
+        !ent.has_fire_clock && !PM_OwnRadiusProjectile(ent))
         return;
 
-    // -1 is AntilagKnock declining: it built no forward push for this shot, so
-    // the server pushes us through the ordinary radius path instead and this
-    // copy has nothing to schedule.  Taken before the supersede below, because
-    // retiring our prediction and then returning leaves the push to nobody --
-    // the client applies nothing and the server's arrives as a correction.
-    // Measured: dvel 145.5 with the positions agreeing to eight thousandths,
-    // and the whole of it the push we never made.
+    // A declined forward has already gone through Native radius damage.
+    // Its held blast or immediate impulse supplies the authority; do not
+    // forecast a new impact from the visually pulled-back endpoint.
     if (ent.forward_knock == -1 && ent.owner == pengine.player_ent)
         return;
 
@@ -1905,6 +1911,10 @@ void PM_AddSimExplosion(float itime, entity ent) {
         float flight = max(itime - ent.first_phys_time, 0);
         nat = NA_ITIME_EXPLICIT_EXPIRE;
         itime = ent.fpp.cmd_base + (flight > SERVER_FRAME_DT ? flight : 0);
+    } else if (PM_OwnRadiusProjectile(ent) && ent.s_time) {
+        // The ordinary radius path uses its creation pair and a lead.
+        nat = NA_ITIME_EXPLICIT_EXPIRE;
+        itime = Proj_CmdTime(ent, itime) + KNOCK_LEAD;
     } else if (ent.entnum && ent.has_cmd_base && ent.s_time &&
                ent.owner_entnum != pengine.player_entnum) {
         // Someone else's rocket: our clock when it appeared plus its flight,
@@ -1963,7 +1973,16 @@ void PM_AddSimExplosion(float itime, entity ent) {
             // like the server's explicit push, so the two land on the same
             // frame rather than one counted in frames and one in time.
             nat = NA_ITIME_EXPLICIT_EXPIRE;
-            itime = ent.fire_cmd_time + (dtime > SERVER_FRAME_DT ? dtime : 0);
+            if (ent.fpp.index != FPP_ROCKET || RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK))
+                itime = ent.fire_cmd_time + (dtime > SERVER_FRAME_DT ? dtime : 0);
+            else {
+                // An initial catch-up impact happens before first_phys_time is
+                // set on Native. Later radius knocks start at the completed
+                // catch-up, which is the receipt-time world clock.
+                if (ent.phys_door_fire_time && itime > ent.phys_door_fire_time)
+                    dtime = itime - ent.phys_door_fire_time;
+                itime = ent.fire_cmd_time + dtime + KNOCK_LEAD;
+            }
         } else {
             seq = ent.created_seq;
             itime = dtime;
@@ -2042,7 +2061,8 @@ static void PM_CheckMissileHits(entity ent, vector from_org, float sitime, float
         // Forecast through the next command: the native copy can disappear
         // between client frames, before that command discovers its impact.
         // A changed native door leg or position resets this forecast.
-        if (e.entnum && e.owner == pengine.player_ent && e.has_fire_clock)
+        if (e.entnum && e.owner == pengine.player_ent &&
+            (e.has_fire_clock || PM_OwnRadiusProjectile(e)))
             Phys_Sim(e, Proj_PhysTime(e, eitime + input_timelength + SERVER_FRAME_DT));
         if (e.entnum && (!e.voided || (e.phys_ended_at && !e.hit_self)) &&
             (e.fpp.index == FPP_ROCKET || e.fpp.index == FPP_INCENDIARY) &&

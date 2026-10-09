@@ -2007,14 +2007,17 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   // real time less the type's ping credit for the command's age -- real time
   // less the stamp -- and pulls it back only where REWIND_PROJ_FIRE applies.
   // The stamp is the server's for this frame, rebuilt from the echoed stamp of
-  // the last acked command plus frame lengths since; its real time is the
-  // command clock, to within the chain's tolerance.  A type whose credit
+  // the last acked command plus frame lengths since. Movement supplies the
+  // skew from the command clock to the world receipt estimate. A type whose credit
   // covers the age starts on the stamp exactly, the drift cancelling; one
   // whose credit falls short starts later by the remainder, and there the
   // drift is the error.
   float stamp_anchor = pstate_pred.pmove.cmd_servertime;
   if (tf_config.cmd_time && stamp_anchor > 0) {
       float real_time = pstate_pred.server_time;
+      // Forward_Projectile starts on world time, outside the command warp.
+      if (PM_Enabled())
+          real_time -= pstate_pred.pmove.cmd_clock_skew;
       float age_ms = (real_time - stamp_anchor) * 1000;
       ProjectResult srv = Forward_ProjectOffset(fpp_type,
           min(age_ms, tf_config.max_rewind_ms - 25) + SERVER_FRAME_MS, gren1);

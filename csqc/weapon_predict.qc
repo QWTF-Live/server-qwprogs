@@ -2059,11 +2059,11 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   float sdt2 = max(static_dt - 0.05, 0);
   // Before the static projection: an impact inside it schedules the push
   // from these, on the fire command, the same way the server does.
-  proj.s_time = proj.starttime - sdt2;   // the clock after the static projection
+  proj.s_time = proj.starttime;   // the clock after the whole static projection
   // Rebuild a local forecast from before static projection too: that part
   // of its flight may already have hit a door whose leg has since changed.
   // s_origin is the launch position; first_phys_time pairs with it here.
-  proj.first_phys_time = proj.s_time - (static_dt - sdt2);
+  proj.first_phys_time = proj.s_time - static_dt;
   proj.s_velocity = proj.velocity;
   proj.fire_cmd_time = pstate_pred.server_time;   // the fire frame's command clock, equal to the server's
   if (PM_Enabled() && tf_config.cmd_time && stamp_anchor > 0)
@@ -2081,7 +2081,7 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
 
   proj.oldorigin = proj.origin;
   if (sdt2 > 0)
-      Phys_Advance(proj, sdt2, PHYSF_CONSUME_ALL);
+      Phys_Advance(proj, proj.starttime, PHYSF_CONSUME_ALL);
 
   proj.pred_next = predicted_projectiles;
   if (predicted_projectiles)

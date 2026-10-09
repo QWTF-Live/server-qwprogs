@@ -1974,6 +1974,8 @@ enumflags {
     CP_GREN1,   // grenade 1, the one hand grenade with a ping credit
 };
 
+void PM_CaptureRadiusFire(entity proj);
+
 entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   // Not for a drop: CP_DROP is a held grenade materialising in hand at the
   // end of its fuse, and the type's sound is the throw.
@@ -2077,6 +2079,7 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   proj.s_velocity = proj.velocity;
   proj.self_knock_lead = max(SERVER_FRAME_DT, input_timelength);
   proj.fire_cmd_time = pstate_pred.server_time;   // the fire frame's command clock, equal to the server's
+  PM_CaptureRadiusFire(proj);
   if (PM_Enabled() && tf_config.cmd_time && stamp_anchor > 0)
       proj.phys_door_fire_time = proj.fire_cmd_time - pstate_pred.pmove.cmd_clock_skew;
   // Separate from the door clock: even an unstamped flight needs to know

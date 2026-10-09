@@ -702,6 +702,9 @@ struct PM_Nudge {
     float src_no;
 
     float nat, seq, itime;
+    // A provisional unstamped rocket's delay after its firing command.
+    // Absolute world estimates can move across commands when a snapshot arrives.
+    float fire_delay, fire_ratio;
     float expire_frame, expire_time, expire_spawnseq;
 
     vector dash_vel;    // NT_DASH: the velocity it assigns
@@ -858,16 +861,25 @@ static float nudge_expired(PM_Nudge* n) {
     if (n->fired_seq && n->fired_seq > pstate_server.seq)
         return FALSE;
 
-    // Acknowledged, and it has a due it fired on: the server's state carries
-    // the push -- it consumed its queued effect once -- so the nudge is spent
-    // whatever the clock reads.  The time test below used to settle this by
-    // itself, and a backward correction defeated it: the snapshot's clock sat
-    // before the due again, the nudge read live, and the fresh replay seeded
-    // from that snapshot pushed a second time.
-    if (n->fired_seq && n->expire_time)
+    // With a shared command clock, an acknowledged firing command carries
+    // the push, so the nudge is spent whatever the clock reads.  The time
+    // test below cannot settle this by itself: after a backward correction
+    // the snapshot's clock sits before the due again, the nudge reads live,
+    // and a fresh replay seeded from that snapshot would push a second time.
+    if (n->fired_seq && n->expire_time) {
+        // Without stamps, several commands can arrive at the same world time.
+        // A held blast is still pending if that clock has not reached its due,
+        // even when Native has acknowledged our predicted firing command.
+        if (!tf_config.cmd_time && n->has_held_schedule &&
+            n->src_fpp == FPP_ROCKET && (n->blast.flags & KF_SELF) &&
+            pstate_server.server_time < n->itime)
+            return FALSE;
         return TRUE;
+    }
 
-    if (n->expire_time && n->expire_time <= pstate_server.server_time &&
+    // A provisional relative delay cannot expire on a changing world estimate.
+    // Its fired-command acknowledgement and authoritative replacement still do.
+    if (!n->fire_delay && n->expire_time && n->expire_time <= pstate_server.server_time &&
         !(n->has_held_schedule && pstate_server.seq <= n->queued_after_seq))
         return TRUE;
 
@@ -985,6 +997,7 @@ static PM_Nudge* find_nudge_slot() {
         n->src_no = 0;
         n->src = 0;
         n->fire_clk = 0;
+        n->fire_delay = n->fire_ratio = 0;
         n->fired_seq = 0;
         n->cmd_due = 0;
         n->cmd_resolved = 0;
@@ -1250,6 +1263,39 @@ static float PM_PushAllowed(float bounce = FALSE) {
     return TRUE;
 }
 
+// Ordinary initial radius damage fixes its scaling while forwarding. Preserve
+// that fire state when a door schedule makes us resimulate the initial flight.
+.vector pm_fire_origin, pm_fire_mins, pm_fire_maxs;
+.float pm_fire_damage_flags, pm_fire_knock_flags;
+void PM_CaptureRadiusFire(entity proj) {
+    if (!PM_Enabled() || proj.fpp.index != FPP_ROCKET)
+        return;
+    proj.pm_fire_origin = pm.ent.origin;
+    proj.pm_fire_mins = pm.ent.mins;
+    proj.pm_fire_maxs = pm.ent.maxs;
+    if (pstate_pred.tfstate & TFSTATE_BURNING)
+        proj.pm_fire_damage_flags |= DSF_BURNING;
+    if (pstate_server.predict_flags & PF_SAVE_EXPLOSION)
+        proj.pm_fire_damage_flags |= DSF_SAVE_EXPLOSION;
+    if (pstate_server.super_damage_finished > proj.fire_cmd_time)
+        proj.pm_fire_knock_flags |= KF_QUAD;
+}
+
+static entity pm_fire_damage_probe;
+static float PM_InitialRadiusRatio(PM_Nudge* n, entity proj) {
+    if (!pm_fire_damage_probe)
+        pm_fire_damage_probe = spawn();
+    entity targ = pm_fire_damage_probe;
+    targ.origin = proj.pm_fire_origin;
+    setsize(targ, proj.pm_fire_mins, proj.pm_fire_maxs);
+    KnockBlast b;
+    b.type = n->blast.type; b.src = n->blast.src; b.base = n->blast.base;
+    b.flags = n->blast.flags | proj.pm_fire_knock_flags;
+    b.back = 0;
+    float points = Knock_Points(&b, targ);
+    return points > 0 ? Damage_Scale(points, b.flags, proj.pm_fire_damage_flags) / points : 0;
+}
+
 static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     if (!PM_PushAllowed())
         return;
@@ -1281,7 +1327,10 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // directly. An own grenade's due has resolved to its source command here.
     // Legacy sequence timing carries a duration, not an absolute clock.
     float blast_cmd_time = nudge->itime;
-    if (nudge->nat == NA_SEQ || nudge->nat == NA_SEQTIME)
+    if (nudge->fire_delay)
+        // Initial radius visibility is decided while forwarding, at receipt.
+        blast_cmd_time -= nudge->fire_delay;
+    else if (nudge->nat == NA_SEQ || nudge->nat == NA_SEQTIME)
         blast_cmd_time = pm.interp_t + input_timelength;
     else if (nudge->src_fpp == FPP_HANDGRENADE || !(b.flags & KF_SELF))
         blast_cmd_time -= KNOCK_LEAD;
@@ -1326,6 +1375,8 @@ static void PM_NudgeExplosion(PM_Nudge* nudge, entity ent, float back) {
     // falloff again at the due command. Use that same ratio when supplied.
     if (nudge->has_authority_ratio)
         moment = Class_ScaleMoment(WP_PlayerClass(), points * nudge->authority_ratio);
+    else if (nudge->fire_delay)
+        moment = Class_ScaleMoment(WP_PlayerClass(), points * nudge->fire_ratio);
     vector knock = Knock_Velocity(&b, ent, moment);
 
     // Once per seq, and not from the error pass's replays: those are thrown
@@ -1381,6 +1432,7 @@ void PM_ParseHeldBlast() {
     // may only have queued the blast after that command had finished.
     cache_invalidated = nudges_added = have_active_nudges = TRUE;
     n->fired_seq = n->expire_frame = 0;
+    n->fire_delay = 0;
     n->cmd_due = cmd_due;
     n->cmd_resolved = 0;
     pm.nudge_fired[(int)nudge_i(n)] = 0;
@@ -1890,7 +1942,7 @@ void PM_AddSimExplosion(float itime, entity ent) {
     }
 
     float impact_time = itime;
-    float seq = 0, nat = NA_ITIME;
+    float seq = 0, nat = NA_ITIME, fire_delay = 0;
     if (ent.owner == pengine.player_ent)
     {
         rj_trace("C: sim t=%.3f type=%i itime=%.3f fk=%.3f stime=%.3f cseq=%.0f",
@@ -2002,6 +2054,17 @@ void PM_AddSimExplosion(float itime, entity ent) {
                     dtime = itime - ent.phys_door_fire_time;
                 itime = ent.fire_cmd_time + dtime + KNOCK_LEAD;
             }
+        } else if (ent.fpp.index == FPP_ROCKET && ktype == KNOCK_RADIUS &&
+                   !RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
+                   ent.fire_cmd_time > 0 && ent.phys_forward_end &&
+                   impact_time <= ent.phys_forward_end) {
+            // An ordinary initial radius knock carries a time lead even
+            // without stamps. Anchor its provisional delay on the fire command;
+            // keep the estimated world due for the blast visibility query.
+            nat = NA_ITIME_EXPLICIT_EXPIRE;
+            fire_delay = dtime + KNOCK_LEAD;
+            seq = ent.created_seq;
+            itime = ent.fire_cmd_time + fire_delay;
         } else {
             seq = ent.created_seq;
             itime = dtime;
@@ -2025,7 +2088,37 @@ void PM_AddSimExplosion(float itime, entity ent) {
     if (ent.entnum && ent.knock_org)
         src = ent.knock_org;
 
-    PM_AddNudgeExplosion(nat, seq, itime, ent, dmg, src, ktype);
+    PM_Nudge* n = PM_AddNudgeExplosion(nat, seq, itime, ent, dmg, src, ktype);
+    if (n && !n->has_held_schedule && !n->has_authority_ratio) {
+        n->fire_delay = fire_delay;
+        if (fire_delay)
+            n->fire_ratio = PM_InitialRadiusRatio(n, ent);
+    }
+}
+
+// Match real command durations after the fire boundary, without tying this
+// provisional delay to a world estimate that changes on every new snapshot.
+static float PM_MatchFireDelay(PM_Nudge* n, float seq) {
+    if (seq <= n->seq)
+        return FALSE;
+    float before = 0, duration = input_timelength, valid = TRUE;
+    vector held_angles = input_angles, held_movevalues = input_movevalues;
+    float held_buttons = input_buttons, held_impulse = input_impulse;
+    float held_servertime = input_servertime;
+    for (float frame = n->seq + 1; frame < seq; frame++) {
+        if (!getinputstate(frame)) {
+            valid = FALSE;
+            break;
+        }
+        before += input_timelength;
+        if (before >= n->fire_delay)
+            break;
+    }
+    // Keep the current movement and weapon command intact.
+    input_angles = held_angles; input_movevalues = held_movevalues;
+    input_timelength = duration; input_buttons = held_buttons;
+    input_impulse = held_impulse; input_servertime = held_servertime;
+    return valid && before < n->fire_delay && before + duration >= n->fire_delay;
 }
 
 float MatchNudge(PM_Nudge* n, float seq, float sitime, float eitime, float slack = 0) {
@@ -2038,6 +2131,8 @@ float MatchNudge(PM_Nudge* n, float seq, float sitime, float eitime, float slack
         case NA_ITIME_EXPLICIT_EXPIRE:
             if (n->has_held_schedule)
                 return seq > n->queued_after_seq && n->itime <= eitime;
+            if (n->fire_delay)
+                return PM_MatchFireDelay(n, seq);
             return n->itime > sitime && n->itime <= eitime;
         case NA_ITIME: return (n->itime > sitime - slack) && (n->itime <= eitime);
         default:
@@ -3901,7 +3996,9 @@ static float PM_DoorUnconfirmedVisibilityNeeded(float until) {
         if (n->nat == NA_SEQ || n->nat == NA_SEQTIME)
             return TRUE;
         float blast_time = n->itime;
-        if (n->src_fpp == FPP_HANDGRENADE || !(n->blast.flags & KF_SELF))
+        if (n->fire_delay)
+            blast_time -= n->fire_delay;
+        else if (n->src_fpp == FPP_HANDGRENADE || !(n->blast.flags & KF_SELF))
             blast_time -= KNOCK_LEAD;
         if (blast_time - pstate_server.pmove.cmd_clock_skew <= until)
             return TRUE;

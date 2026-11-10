@@ -546,7 +546,7 @@ FO_Hud_Settings HudSettings;
 enumflags {
     FL_GT_SOUND,
     FL_GT_THROWN,
-    FL_GT_ADJPING,
+    FL_GT_ALIGN,     // ends when the chain reaches the server's fuse
     FL_GT_LOCAL,
 };
 
@@ -700,7 +700,6 @@ void HRC_Render() {
     }
 }
 
-DEFCVAR_FLOAT(fo_grentimer_ping_frac, 1);  // Fraction of ping to correct for.
 DEFCVAR_FLOAT(fo_grentimer_nostack, 0);    // When set, only play soonest timer.
 
 class CsGrenTimer;
@@ -729,7 +728,7 @@ class CsGrenTimer {
         return offset;
     };
 
-    nonvirtual void(float expires_at, float grentype, float timer_flags) Set;
+    nonvirtual void(float expires_at, float grentype, float timer_flags, float due_chain) Set;
     nonvirtual void() Stop;
 
     nonvirtual void() PauseSound {

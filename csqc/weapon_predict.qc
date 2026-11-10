@@ -2214,7 +2214,7 @@ float WP_GrenCount(float index) {
 }
 
 CsGrenTimer ParseGrenPrimed(float grentype, float explodes_at,
-                            float timer_flags = 0);
+                            float timer_flags = 0, float due_chain = 0);
 
 static void W_PrimeGren(float index) {
     if (!game_state.is_alive || getstatf(STAT_NOFIRE))
@@ -2237,7 +2237,11 @@ static void W_PrimeGren(float index) {
     static float held_gren_exp;
     if (IsEffectFrame()) {
         held_gren_exp = time + 3.8 + input_timelength / 2;
-        ParseGrenPrimed(pstate_pred.primed_gren_type, held_gren_exp, FL_GT_LOCAL);
+        // The server anchors the fuse on this command's chain less its age,
+        // which only the ping estimates until its last_prime arrives.
+        float due_est = pstate_pred.server_time + GREN_FUSE
+                        - min(WP_PingMs(), tf_config.max_rewind_ms) / 1000;
+        ParseGrenPrimed(pstate_pred.primed_gren_type, held_gren_exp, FL_GT_LOCAL, due_est);
     }
     pstate_pred.primed_gren_exp = held_gren_exp;
 }
@@ -2768,7 +2772,17 @@ static void WP_GrenadeTimers() {
         last_server_exp = server_exp;
 
         if (srv == world) {
-            srv = ParseGrenPrimed(pstate_server.primed_gren_type, server_exp);
+            // last_prime arrives with the prime: the fuse on the chain.  The
+            // two ride separate dirty bits of an unreliable message, so after
+            // a lost prime the expiry can come back first, with last_prime
+            // still zero or the previous grenade's.  The fuse on the chain
+            // and the expiry are one instant a clock skew apart; anything
+            // further off is not this grenade's, and the ping stands in.
+            float due_chain = pstate_server.last_prime + GREN_FUSE;
+            if (fabs(due_chain - server_exp) > 0.5)
+                due_chain = 0;
+            srv = ParseGrenPrimed(pstate_server.primed_gren_type, server_exp, 0,
+                                  due_chain);
         } else {
             if (CVARF(fo_grentimer_debug) & 2)
                 printf("gt update local: delta=%0.3f\n", server_exp - srv.raw_expiry());

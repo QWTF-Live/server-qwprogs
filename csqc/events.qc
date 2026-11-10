@@ -1,6 +1,6 @@
 void ParseSBAR();
 CsGrenTimer ParseGrenPrimed(float grentype, float explodes_at,
-                            float timer_flags = 0);
+                            float timer_flags = 0, float due_chain = 0);
 void ParseHitFlag(vector targpos, float mitdmg, float rawdmg, float hitflag);														 
 float StartGrenTimer(float primed_at, float expires_at, float grentype, float play_sound);
 float FoLogin(string token, float print_error);
@@ -526,27 +526,29 @@ void CsGrenTimer::StartSound() {
     this.playing_ = TRUE;
 }
 
-void CsGrenTimer::Set(float expires_at, float _grentype, float timer_flags) {
+void CsGrenTimer::Set(float expires_at, float _grentype, float timer_flags, float due_chain) {
     grentype_ = _grentype;
     raw_expires_at_ = expires_at_ = expires_at;
     flags_ = timer_flags;
     playing_ = FALSE;
 
-    // The countdown is pulled ahead of the fuse by the ping, so a throw made
-    // on it lands when it should: the timer is offset on purpose and is not
-    // to be moved.  The one exception is what the server gives back -- grenade
-    // 1's credit, the command's age past 50 ms up to 50 ms of it
-    // (Forward_ProjectOffset) -- which is subtracted from the pull, as the old
-    // REWIND_GRENADES credit was.  Nothing for grenade 2, which has none.
-    if (this.flags_ & FL_GT_ADJPING) {
-        float ping = WP_PingMs();
-        float pull = ping * CVARF(fo_grentimer_ping_frac);
-        // Plus the frame Forward_ProjectOffset takes back, as Forward_Projectile
-        // gives it on the server: the credit is the age past 50 ms, not the
-        // age past 63.
-        if (FO_IsGren1(WP_PlayerClass(), _grentype))
-            pull -= Forward_ProjectOffset(FPP_HANDGRENADE, ping + SERVER_FRAME_MS, TRUE).dynamic_ms;
-        expires_at_ -= max(pull, 0) / 1000;
+    // The server runs the grenade on the holder's command clock: the held
+    // blast fires on the command whose clock reaches last_prime + GREN_FUSE
+    // (PlayerGren_Apply), and a throw is refused in the tenth of a second
+    // before it (FO_ThrowGrenade).  The countdown ends when our chain reaches
+    // the blast, so its end is the grenade going off in the hand at any ping
+    // and the last throw is a tenth before it.  The chain is the clock the
+    // last command we made will run at; its lead over `time`, read now,
+    // converts the instant to the local clock.  Neither the
+    // engine's ping nor the stamp clock enters: the pull by ping this replaces
+    // read a 64-packet average that lagged a changed round trip by up to the
+    // whole of it, and gave back a grenade 1 credit the server grants to the
+    // thrown copy's flight, not to the fuse.
+    if (flags_ & FL_GT_ALIGN) {
+        if (due_chain && WP_Enabled())
+            expires_at_ = time + (due_chain - pstate_pred.server_time);
+        else   // no chain to read: the round trip is the next best thing
+            expires_at_ -= WP_PingMs() / 1000;
     }
 
     if (!CVARF(fo_grentimer_nostack))
@@ -569,7 +571,7 @@ void StopGrenTimers() {
 }
 
 CsGrenTimer ParseGrenPrimed(float grentype, float explodes_at,
-                            float timer_flags = 0) {
+                            float timer_flags = 0, float due_chain = 0) {
     if (grentype == GREN_FLARE || grentype == GREN_CALTROP)
         return world;
 
@@ -578,24 +580,19 @@ CsGrenTimer ParseGrenPrimed(float grentype, float explodes_at,
         case 0: break;
         case 1: timer_flags = FL_GT_SOUND; break;
         // 2 [and something sane for anything we don't recognize.]
-        default: timer_flags |= FL_GT_SOUND | FL_GT_ADJPING; break;
+        default: timer_flags |= FL_GT_SOUND | FL_GT_ALIGN; break;
     }
 
     if (game_state.is_spectator)
-        timer_flags &= ~FL_GT_ADJPING;
+        timer_flags &= ~FL_GT_ALIGN;
 
     float debug_print_state = CVARF(fo_grentimer_debug) & 1;
 
     CsGrenTimer timer = CsGrenTimer::GetNext();
-    timer.Set(explodes_at, grentype, timer_flags);
+    timer.Set(explodes_at, grentype, timer_flags, due_chain);
 
-    if (debug_print_state) {
-        float ping = getplayerkeyfloat(player_localnum, INFOKEY_P_PING) / 1000;
-
-        float expires_at = timer.expiry();
-
-        print(sprintf("expires_at=%0.2f explodes_at=%0.2f\n", expires_at, explodes_at));
-    }
+    if (debug_print_state)
+        print(sprintf("expires_at=%0.2f explodes_at=%0.2f\n", timer.expiry(), explodes_at));
 
     return timer;
 }

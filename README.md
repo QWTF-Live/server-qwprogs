@@ -18,7 +18,6 @@ New commands
 * `fo_default_weapon 0` default weapon when using `+slot` binds
 * `fo_hud_cache 1` less resource intensive hud
 * `fo_hud_fps 60` set hud refresh rate
-* `fo_grentimer_ping_frac 1` fraction of ping to correct for
 * `fo_grentimer_nostack 0` when set, only play the oldest timer
 * `fo_fte_hud 0` completely replace Quake engine hud with FO hud
 * `fo_oldscoreboard 0` use oldschool Quake scoreboard
@@ -141,7 +140,7 @@ sound files are found in `fortress/sound/hitaudio/` and  `fortress/sound/announc
 * localinfo vote_style 1 - got to voting map after round is over instead of asking using menus, 2 - maps restart upon time/frag limit, but a `break` concensus will exit them to the votemap.
 * CSQC - fo_main_menu main menu - either from menu.dat or engine
 * CSQC - fo_menu_game in-game menu
-* CSQC - fo_grentimer 0 - none, 1 - starts on server prime message, 2 - starts on prime button press
+* CSQC - fo_grentimer 0 - none, 1 - sound on the server's prime message, 2 - the same, ending when the grenade goes off in your hand on the server; the last throw is 0.1s before it
 * CSQC - fo_grentimersound grentimer.wav
 * CSQC - fo_grentimervolume 1
 * CSQC - fo_specgrentimervolume -1 [ignored when -1]

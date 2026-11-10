@@ -1,4 +1,4 @@
-DEFCVAR_FLOAT(fo_grentimer, 2);  // Sound + Ping adjust
+DEFCVAR_FLOAT(fo_grentimer, 2);  // Sound, ending on the server's fuse
 DEFCVAR_STRING(fo_grentimersound, "grentimer.wav");
 DEFCVAR_FLOAT(fo_grentimervolume, 1);
 

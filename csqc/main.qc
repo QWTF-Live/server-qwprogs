@@ -1301,7 +1301,7 @@ void ClientSettings_Check() {
     if (cvar("r_temporalscenecache") == 0)
         print(kRec, "Please set `r_temporalscenecache 1` to reduce stuttering!\n");
     if (cvar("fo_grentimer") != 2)
-        print(kRec, "Set `fo_grentimer 2` for ping correction.\n");
+        print(kRec, "Set `fo_grentimer 2` to end the grenade timer on the server's fuse.\n");
     if (cvar("fo_predict_weapons") != 1)
         print(kWarn, "client-side weapon prediction disabled [fo_predict_weapons 0]\n");
     if (cvar("fo_predict_projectiles") != 1)

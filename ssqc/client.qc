@@ -3414,6 +3414,24 @@ static void Ghost_Carry(entity from, entity to) {
     to.rj_cmd_trace_until = from.rj_cmd_trace_until;
 }
 
+// The grenade in hand is the player's, not either copy's.  Its timer is one
+// entity owned by this edict, and the death, the fuse or a respawn may have
+// retired it since the snapshot was taken.  The ghost throwing on the prime it
+// remembered was handed a freed timer, and a throw it did make retired the
+// timer on the copy alone, leaving the player primed on a dead handle until
+// the respawn.  So the ghost acts on the grenade the player has now, and what
+// it does to it goes back to the player: both ways, around every ghost command.
+static void Ghost_CarryGrenade(entity from, entity to) {
+    to.tfstate = (to.tfstate & ~TFSTATE_GREN_MASK_ALL) |
+                 (from.tfstate & TFSTATE_GREN_MASK_ALL);
+    to.grenade_timer = from.grenade_timer;
+    to.primed_gren_type = from.primed_gren_type;
+    to.primed_gren_exp = from.primed_gren_exp;
+    to.last_prime = from.last_prime;
+    to.last_throw = from.last_throw;
+    to.held_gren = from.held_gren;   // one list, as pending_knock is
+}
+
 // Run the current command as the ghost: the player entity takes on the ghost's
 // state for the duration, so the fire is owned by the real player.
 static void Ghost_RunCommand() {
@@ -3422,6 +3440,7 @@ static void Ghost_RunCommand() {
     copyentity(self, ghost_stash);
     copyentity(self.ghost, self);
     Ghost_Carry(ghost_stash, self);
+    Ghost_CarryGrenade(ghost_stash, self);
     // Restore the saved movement type too: a feigned or frozen player must
     // not become a walking player for the death window.
     self.classname = "player";
@@ -3473,6 +3492,7 @@ static void Ghost_RunCommand() {
     // so nothing here may be conditional on it holding GHOST_CLASSNAME.
     entity knocks = self.pending_knock;
     DN_Retirement* retirements = self.dn_retirements;
+    Ghost_CarryGrenade(self, ghost_stash);
     copyentity(ghost_stash, self);
     self.dn_retirements = retirements;
     self.pending_knock = knocks;

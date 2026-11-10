@@ -767,6 +767,13 @@ void TeamFortress_PrimeGrenade(float inp, float is_player) {
     if (self.tfstate & TFSTATE_GREN_MASK_PRIMED)
         return;
 
+    // Not from the death ghost.  A grenade it primed would be armed in the
+    // hand of a corpse, or of the next life if the respawn came first, where
+    // its timer went off unannounced.  It may still throw one that was primed
+    // alive and has outlived the death.
+    if (ghost_command)
+        return;
+
     if (no_fire_mode)
         return;
 

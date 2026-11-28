@@ -3136,6 +3136,7 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
 }
 
 static void PM_LerpReset();
+static void PM_LerpShift(vector d);
 
 static void PM_SetEnabled(float enabled) {
     pengine.pm_enabled = enabled;
@@ -3304,6 +3305,10 @@ static void PM_UpdateError() {
         if (pm.errorspan > 0)
             pm.error *= max(pm.errortime - time, 0) / pm.errorspan;
         pm.error += err;
+        // The eye lerps between samples of the lineage just replaced, and
+        // the error already carries the view back to it: counted twice, a
+        // correction threw the view its whole size the wrong way first.
+        PM_LerpShift(err);
 
         if (vlen(pm.error) > 1) {
             pm.errorspan = ErrorSpan(pm.error);
@@ -3375,6 +3380,13 @@ static void PM_LerpReset() {
     lm.valid = lm.lat = lm.newframe = 0;
     lm.last_seq = -1;
     lm.maxlat = kLerpMaxLat;
+}
+
+// Moves the samples onto the lineage that replaced theirs.
+static void PM_LerpShift(vector d) {
+    lm.o[0] -= d;
+    lm.o[1] -= d;
+    lm.o[2] -= d;
 }
 
 static void PM_LerpSample() {

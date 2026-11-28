@@ -1131,11 +1131,16 @@ void PMQC_Finish(entity e) {
 #ifdef CSQC
 // ANGLE2SHORT then SHORT2ANGLE: what the command carries on the wire, and so
 // what the server moves by.  The int conversion truncates, as the engine's
-// cast does.
+// cast does, and the server reads the short signed: a yaw of 270 arrives as
+// -90, whose cos/sin differ from 270's in the last bits (measured: 1.7e-6 u/s
+// in x on a command walking at -90; a fuzzed walk had a quarter of its
+// commands off, and none once folded).
 vector PMQC_CmdAngles(vector a) {
     vector q = '0 0 0';
     for (float i = 0; i < 3; i++) {
         int s = (int)(a[i] * (65536 / 360)) & 65535i;
+        if (s >= 32768i)
+            s -= 65536i;
         q[i] = s * (360 / 65536);
     }
     return q;

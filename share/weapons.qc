@@ -24,9 +24,10 @@ Slot MakeSlot(float slot_num) {
 
 const Slot SlotMelee = { 4 };
 const Slot SlotNull = { 0 };
-inline float IsSlotNull(Slot slot) { return slot.id == 0; }
-inline float IsSlotMelee(Slot slot) { return slot.id == 4; }
-inline float IsSameSlot(Slot slot1, Slot slot2) { return slot1.id == slot2.id; }
+// Convert comparisons through signed int for the fte_5768 float ABI.
+inline float IsSlotNull(Slot slot) { return (int)(slot.id == 0); }
+inline float IsSlotMelee(Slot slot) { return (int)(slot.id == 4); }
+inline float IsSameSlot(Slot slot1, Slot slot2) { return (int)(slot1.id == slot2.id); }
 
 // Returns dense [0..TF_NUM_SLOTS-1]
 float SlotIndex(Slot slot) {
@@ -301,7 +302,7 @@ FO_GrenInfo* FO_ClassGren(int playerclass, int index) {
 // scout, whose is the flash.  It alone has a ping credit (Forward_ProjectOffset)
 // and alone gets a predicted copy of its throw (W_ThrowGren).
 float FO_IsGren1(int playerclass, int gren_type) {
-    return gren_type != GREN_NONE && class_grenades[playerclass].gren[0] == gren_type;
+    return (gren_type != GREN_NONE && class_grenades[playerclass].gren[0] == gren_type) ? TRUE : FALSE;
 }
 
 // Per-player settings the weapon code consults on every command, defined once
@@ -575,9 +576,8 @@ void FO_FillWeapState(entity player, Slot slot, FO_WeapState* result) {
 }
 
 
-inline void FO_FillCurrentWeapState(FO_WeapState* result) {
-    FO_FillWeapState(self, self.current_slot, result);
-}
+// Expand at the call site to avoid the inline void regression in FTEQCC 6729.
+#define FO_FillCurrentWeapState(result) FO_FillWeapState(self, self.current_slot, (result))
 
 void (float att_delay) Attack_Finished;
 

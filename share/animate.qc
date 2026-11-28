@@ -32,7 +32,8 @@ inline void *thinkindex() { return &self.client_thinkindex; }
 static inline float is_attacking() { return self.button0; }
 static inline float is_intermission() { return intermission_running; }
 static inline vector get_velocity() { return self.velocity; }
-static inline void set_weapon_frame(int f) { self.weaponframe = f; }
+// FTEQCC 6729 can crash while compiling calls to inline void functions.
+#define set_weapon_frame(f) (self.weaponframe = (int)(f))
 static inline float get_clip_fired() {
     return self.clip_fired[SlotIndex(self.current_slot)];
 }
@@ -149,8 +150,8 @@ static inline float is_attacking() { return input_buttons & BUTTON_ATTACK; }
 static inline float is_intermission() { return intermission; }
 static void SuperDamageSound() {} // TODO
 static inline vector get_velocity() { return PM_Vel(); }
-static inline void set_weapon_frame(float f) { pstate_pred.weaponframe = f; }
-static inline void muzzleflash() {}
+#define set_weapon_frame(f) (pstate_pred.weaponframe = (float)(f))
+#define muzzleflash()
 float WP_CurrentClipFired();
 static inline float get_clip_fired() { return WP_CurrentClipFired(); }
 

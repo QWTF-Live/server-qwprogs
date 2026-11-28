@@ -258,7 +258,7 @@ float TeamNoSlot(float slot);   // csqc/tfx.qc
 // on our side, and before prediction is up player_ent is null too, which would
 // make every one of them ours.
 float PM_KnockAllowed(entity ent) {
-    float mine = pengine.player_ent && ent.owner == pengine.player_ent;
+    float mine = (int)(pengine.player_ent && ent.owner == pengine.player_ent);
     return mine ? PM_KnockSelf() : PM_KnockOther();
 }
 
@@ -1059,7 +1059,7 @@ static void PM_SupersedePredictedNudge(entity sent) {
         float ok_type = (n->type == NT_BLAST);
         float ok_pred = (n->src_no == 0);
         float ok_live = !nudge_expired(n);
-        float ok_seq  = (n->src_fseq && n->src_fseq == sent.fire_seq &&
+        float ok_seq  = (int)(n->src_fseq && n->src_fseq == sent.fire_seq &&
                          n->src_fpp == sent.fpp.index);
         // A hand grenade of ours is known without the stamp.  Only one can be
         // primed at a time, so a live predicted hand-grenade nudge is the held
@@ -1925,8 +1925,8 @@ static void PM_UpdateError() {
     // on screen, so feeding that into the lerp is pure judder.  Comparing which
     // pushes each replay applied catches it whatever the reason: if they did
     // not carry the same set, the difference between them is not a correction.
-    float liveness_moved = pm_prev_update_seq &&
-                           PM_NudgeLivenessDiffers(pm_prev_update_seq, pm_prev_update_time);
+    float liveness_moved = (int)(pm_prev_update_seq &&
+                            PM_NudgeLivenessDiffers(pm_prev_update_seq, pm_prev_update_time));
     // 1 a push landed on the command just gone, 2 the two replays applied
     // different pushes, 4 a nudge was live for one of them and expired for the
     // other.  Reported as a set so a trace says which rule earned its keep.
@@ -2426,8 +2426,7 @@ static void PM_ReportNudgeDeaths() {
 void PM_ServerUpdate() {
     PM_ReportNudgeDeaths();
     float was_enabled = PM_Enabled();
-    float enabled = (pstate_server.predict_flags & PF_PMOVE) &&
-                    game_state.is_player;
+    float enabled = (int)((pstate_server.predict_flags & PF_PMOVE) && game_state.is_player);
 
     if (isdemo())
         enabled = 0;

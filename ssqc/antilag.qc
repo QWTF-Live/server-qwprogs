@@ -31,7 +31,7 @@ void AL_Refresh() {
     if (al_overflow) {
         int count;
         entity* found = find_list(al_proj, 1, EV_FLOAT, count);
-        al_overflow = count > AL_LIST_MAX;
+        al_overflow = (count > AL_LIST_MAX) ? TRUE : FALSE;
         al_count = min(count, AL_LIST_MAX);
         for (float i = 0; i < al_count; i++)
             al_list[i] = found[i];

@@ -475,7 +475,7 @@ inline fo_predsnd* Snd_Get(int snd_type) { return &snd_types[snd_type - SND_FIRS
 inline fo_predsnd* FPP_Sound(int fpp_type) { return Snd_Get(FPP_Get(fpp_type)->snd); }
 
 inline float FPP_IsGrenade(int fpp_type) {
-    return fpp_type == FPP_GRENADE || fpp_type == FPP_HANDGRENADE;
+    return (int)(fpp_type == FPP_GRENADE || fpp_type == FPP_HANDGRENADE);
 }
 
 void InitFppProjectiles() {

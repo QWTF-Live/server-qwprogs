@@ -240,9 +240,9 @@ DEFCVAR_FLOAT(fov, 90);
 inline float TrackingPlayer() { return player_localentnum <= 32; }
 
 static inline float ShowDispCam() {
-    return pstate_server.playerclass == PC_ENGINEER &&
-           SBAR.HasDispenser == BUILD_STATE_BUILT &&
-           CVARF(tf_dispcam);
+    return (int)(pstate_server.playerclass == PC_ENGINEER &&
+                 SBAR.HasDispenser == BUILD_STATE_BUILT &&
+                 CVARF(tf_dispcam));
 }
 
 static void UpdateRenderSelf() {

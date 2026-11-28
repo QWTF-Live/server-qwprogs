@@ -542,7 +542,7 @@ float IsEffectFrame() {
 float IsEffectFrameMulti() {
     return (pengine.is_effectframe ||
             (pstate_pred.seq > pengine.last_effectframe &&
-             pstate_pred.seq < clientcommandframe));
+             pstate_pred.seq < clientcommandframe)) ? TRUE : FALSE;
 }
 
 void Attack_Finished(float attack_time) {
@@ -649,7 +649,7 @@ float WP_CheckAmmo(FO_WeapInfo* wi) {
         return TRUE;
 
     int ammo = WP_GetAmmo(wi->ammo_type);
-    return ammo >= wi->ammo_per_shot;
+    return (ammo >= wi->ammo_per_shot) ? TRUE : FALSE;
 }
 
 void WP_DeactivateBuildingPreview();
@@ -1905,7 +1905,7 @@ void FPP_Init(int fpp_type, entity proj) {
 static float HasLight(int fpp_type) {
     if (!CVARF(r_rocketlight))
         return FALSE;
-    return fpp_type == FPP_ROCKET || fpp_type == FPP_INCENDIARY;
+    return (fpp_type == FPP_ROCKET || fpp_type == FPP_INCENDIARY) ? TRUE : FALSE;
 }
 
 .float trail_started;

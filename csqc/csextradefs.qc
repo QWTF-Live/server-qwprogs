@@ -460,6 +460,11 @@ enum PanelID:float {
     HUDP_SPEEDBAR,
     HUDP_PING,
     HUDP_DISPCAM,
+    HUDP_RACETIMER,
+    HUDP_RACE_SPLITS,
+    HUDP_RACE_BOARD,
+    HUDP_RACE_CARD,
+    HUDP_RACE_PODIUM,
     HUDP_OPTIONS,  // Should be the last HUD element so that it's always on top.
     HUDP_LAST = HUDP_OPTIONS,
 
@@ -526,12 +531,16 @@ typedef struct {
     float Status;
     float SnapID;
 
-    Draw_Args draw_cache[kDrawCacheSize];
+    // On the heap (GetDrawCache), not inline: csprogs must stay under 65536
+    // globals or fteqcc switches to 32-bit statements, which the web engine
+    // refuses.  Every FO_Hud_Panel copy (and local) carried this array.
+    Draw_Args *draw_cache;
     int draw_count;
 } FO_Hud_Panel;
 
-// Total hack for scoreboard
-Draw_Args scoreboard_draw_cache[1000];
+// Total hack for scoreboard; on the heap for the same reason.
+const int kScoreboardDrawCacheSize = 1000;
+Draw_Args *scoreboard_draw_cache;
 
 FO_Hud_Panel NullPanel;
 FO_Hud_Panel NewPanel;
@@ -612,11 +621,16 @@ float HRC_NewFrame() {
     return FALSE;
 }
 
+// Allocated on first use; memalloc zeroes.
 static Draw_Args* GetDrawCache(FO_Hud_Panel* p) {
-    switch (p->id) {
-        case HUDP_SHOWSCORES: return scoreboard_draw_cache;
-        default: return &(p->draw_cache[0]);  // compiler bug
+    if (p->id == HUDP_SHOWSCORES) {
+        if (!scoreboard_draw_cache)
+            scoreboard_draw_cache = memalloc(sizeof(Draw_Args) * kScoreboardDrawCacheSize);
+        return scoreboard_draw_cache;
     }
+    if (!p->draw_cache)
+        p->draw_cache = memalloc(sizeof(Draw_Args) * kDrawCacheSize);
+    return p->draw_cache;
 }
 
 static inline Draw_Args* next_args() {
@@ -682,6 +696,8 @@ void HRC_Render() {
 
     for (int i = HUDP_FIRST; i <= HUDP_LAST; i++) {
         FO_Hud_Panel* p = getHudPanel(i);
+        if (!p->draw_count)
+            continue;
         Draw_Args* dc = GetDrawCache(p);
 
         for (int j = 0; j < p->draw_count; j++) {

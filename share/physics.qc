@@ -31,12 +31,15 @@ vector(entity player, float t) laggedorigin = #0:laggedorigin;
 void AugmentGrenadeImpact();
 
 #ifdef SSQC
+.float phys_impact_at;   // physics time of the latest impact, kept past its touch (race traces)
 
 static void Phys_Impact(entity e, float dt, float phys_flags) {
     other = trace_ent;
 
     if (other.solid == SOLID_NOT)
         return;
+
+    e.phys_impact_at = e.phys_time + dt;
 
     if (pointcontents(e.origin) == CONTENT_SKY) {
         e.voided = TRUE;

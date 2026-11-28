@@ -13,6 +13,7 @@ void () SpectatorDisconnect;
 void () SpectatorImpulseCommand;
 void () SpectatorThink;
 void FO_RefreshUserSettings(entity p);
+void Race_SpectatorConnect();
 
 void () SpectatorConnect = {
     SetDimensions(TRUE);
@@ -26,6 +27,7 @@ void () SpectatorConnect = {
     self.is_spectator = 1;
     // pmove_status lists observers too: their cached userinfo must be current.
     FO_RefreshUserSettings(self);
+    Race_SpectatorConnect();
 
 
     st = infokey(self, "em");

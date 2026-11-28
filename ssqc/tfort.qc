@@ -114,6 +114,8 @@ void (float inp) TeamFortress_ChangeClass = {
         return;
 
     override_mapclasses = CF_GetSetting("omc", "override_mapclasses", "off");
+    if (Race_ChangeClass(inp))
+        return;
     if (self.playerclass != 0) {
         if ((deathmatch != 3) && (!cb_prematch))
             return;
@@ -218,6 +220,7 @@ void (float inp) TeamFortress_ChangeClass = {
         }
         spot = find(spot, classname, "player");
     }
+    Race_ClassChosen(self);
 };
 
 void () TeamFortress_DisplayLegalClasses = {

@@ -1745,6 +1745,10 @@ void (entity Goal, entity AP, float addb) DoResults = {
         return;
     }
 
+    // Recorded only; Race_Frame acts on it (ssqc/race.qc).
+    if (race_mode)
+        Race_Event(AP, Goal.classname == "item_tfgoal" ? RCP_PICKUP : RCP_ACTIVATE, Goal);
+
     UpdateAbbreviations(Goal);
     Goal.goal_state = TFGS_INACTIVE;
     if ((Goal.classname == "info_tfgoal") && (Goal.mdl != string_null)) {
@@ -2233,8 +2237,11 @@ void RemoveFlagFollow(entity player)
     }
 }
 
+void Race_ItemTaken(entity item);
 void (entity Item, entity AP, entity Goal) tfgoalitem_GiveToPlayer = {
     Item.effects = 0;
+    if (race_mode)
+        Race_ItemTaken(Item);
 
     Item.owner = AP;
     if (Item.mdl != string_null) {

@@ -2530,6 +2530,10 @@ static int ImpulseAllowed(int impulse) {
         }
     }
 
+    // Race (share/race.qc): nothing acts during the countdown hold.
+    if (self.race_phase == RACE_HOLD && Race_ActionImpulse(impulse))
+        return FALSE;
+
     if (self.tfstate & TFSTATE_NO_WEAPON) {
         // Impulses below blocked, others allowed
         switch (impulse) {

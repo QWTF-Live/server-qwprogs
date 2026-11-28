@@ -2,6 +2,8 @@
 #define ENT_WEAPONPRED 101
 #define ENT_PROJECTILE 102
 #define ENT_DOOR       103
+#define ENT_RACEGHOST  104
+#define ENT_RACEGHOSTPROJ 105
 
 // Below apply to both CSQC & SSQC ents
 .float antilag_ms;
@@ -49,10 +51,16 @@ enumflags {
 
     FOWP_PMOVE,
     FOWP_FILTER_ENTS,
-    // Who blocks this player's movement.  Last, and sent only to a client
-    // replaying its movement: qwbot reads the groups in this order and stops.
-    // A level, refreshed with the rotation's first group.
+    // Who blocks this player's movement.  After every group qwbot reads (it
+    // reads them in this order and stops), and sent only to a client
+    // replaying its movement.  A level, refreshed with the rotation's first
+    // group.
     FOWP_BODIES,
+    // Race mode (share/race.qc).  Last, so no earlier bit moves: qwbot parses
+    // this message by tfl_ver and is never sent the block.  Not periodic
+    // either: in race mode it rides every update to a CSQC viewer, because
+    // the replay needs the phase of the very command its movement seed is.
+    FOWP_RACE,
     FOWP_LAST,
 };
 const float FOWP_ALL = FOWP_LAST - 1;
@@ -372,6 +380,11 @@ struct predict_tf_state {
     // A player's last command, which the client repeats to carry the box:
     // yaw as the command's short, forward and side move, length in ms.
     float body_yaw[MAX_BODIES], body_fm[MAX_BODIES], body_sm[MAX_BODIES], body_ms[MAX_BODIES];
+
+    // Race (share/race.qc): phase, run clock in whole ms at the end of the
+    // command the state belongs to, the command-clock deadline at which the
+    // hold arms, the attempt, and the next checkpoint (low byte) and lap.
+    float race_phase, race_ms, race_armed_at, race_gen, race_cp;
 
     float num_filter_ents;
 #ifdef SSQC
@@ -912,6 +925,14 @@ static float Prediction_ChangedMask(entity player, entity src) {
     M1(FOWP_RNG2, prng_base[PRNG_CONC]);
     M4(FOWP_PREDICT_FLAGS, predict_flags, effects, dimension_hit, trace_default);
     M4(FOWP_GREN, no_grenades_1, no_grenades_2, primed_gren_type, primed_gren_exp)
+    M4(FOWP_RACE, race_phase, race_ms, race_armed_at, race_gen)
+    M1(FOWP_RACE, race_cp)
+    // The hold and the release are part of the move: a client predicting
+    // movement needs them without weapon prediction.
+    if (race_mode && (ClientPred_Enabled(player, CSQC_WEAP_PRED) || (player.predict_flags & PF_PMOVE)))
+        mask |= FOWP_RACE;
+    else
+        mask &= ~FOWP_RACE;
 
     // A lost announcement cannot be repaired after its command has run.
     // Keep the current correction with every seed until the last announced
@@ -939,7 +960,7 @@ static float Prediction_ChangedMask(entity player, entity src) {
     if (player.pred_forcebit < FOWP_FIRST_PERIODIC || player.pred_forcebit > FOWP_LAST_PERIODIC)
         player.pred_forcebit = FOWP_FIRST_PERIODIC;
     mask |= player.pred_forcebit;
-    // A level outside the rotation's range (it sits last for qwbot): refresh
+    // A level outside the rotation's range (it sits past qwbot's groups): refresh
     // it with the rotation's first group.
     if (player.pred_forcebit == FOWP_FIRST_PERIODIC)
         mask |= FOWP_BODIES;
@@ -1100,6 +1121,7 @@ float() ReadShort = #362;
 float() ReadCoord = #364;
 float() ReadAngle = #365;
 float() ReadFloat = #367;
+float() ReadLong = #363;
 float() ReadEntity = #368;
 int() ReadInt = #0:readint;
 
@@ -1526,6 +1548,14 @@ void TFL_RecvPredictState() {
         }
     }
 
+    if (mask & FOWP_RACE) {
+        COMM(Byte, race_phase);
+        COMM(Long, race_ms);
+        COMM(Float, race_armed_at);
+        COMM(Byte, race_gen);
+        COMM(Short, race_cp);
+    }
+
 #ifdef SSQC
     msg_entity = to_player;
     multicast('0 0 0', MULTICAST_ONE_NOSPECS);
@@ -1910,8 +1940,16 @@ static void TflCheckConfigUpdate() {
     CLAMP_UPDATE(max_rewind_slow_projectile_ms, 0, tf_config.max_rewind_ms);
     CLAMP_UPDATE(max_rewind_fast_projectile_ms, 0, tf_config.max_rewind_ms);
 
-    if (!ForwardDoorsPossible())
+    // Race: doors start on the racer's own touch, in their own command
+    // (race-design.md 4.3); forward opening would make it ping-dependent.
+    if (!ForwardDoorsPossible() || race_mode)
         tf_config.rewind_flags &= ~REWIND_FORWARD_DOORS;
+    // Race mode's alone: on with it, never without.
+    float full = race_mode ? REWIND_FULL_CREDIT : 0;
+    if ((tf_config.rewind_flags & REWIND_FULL_CREDIT) != full) {
+        tf_config.rewind_flags = (tf_config.rewind_flags & ~REWIND_FULL_CREDIT) | full;
+        update = TRUE;
+    }
 
     if (update)
         TFL_SendConfig(world);
@@ -2102,6 +2140,10 @@ void FOProj_Finalize(entity mis) {
 
     mis.SendEntity = PP_SendEntity;
     mis.SendFlags = FOPP_INIT;
+#ifdef SSQC
+    // After the forward projection: where the world has it now (7.2).
+    Race_ProjSpawn(mis);
+#endif
 }
 
 // Client-side player movement prediction (pmove): while the client
@@ -2128,9 +2170,10 @@ struct ProjectResult {
 // Whether a hand grenade's server copy starts back on the throwing command,
 // as Forward_ProjectOffset credits it (GREN1_CREDIT_MAX_MS): then a predicted
 // throw can show its grenade before the server's arrives, and the client
-// predicts that grenade's prime, throw and flight.  Grenade 1 alone.
+// predicts that grenade's prime, throw and flight.  Grenade 1 alone, or every
+// grenade under race's full credit (REWIND_FULL_CREDIT).
 float FO_GrenRewound(int playerclass, int gren_type) {
-    return FO_IsGren1(playerclass, gren_type);
+    return FO_IsGren1(playerclass, gren_type) || RewindFlagEnabled(REWIND_FULL_CREDIT);
 }
 
 ProjectResult Forward_ProjectOffset(int fpp_type, float ping, float gren1 = FALSE) {
@@ -2148,6 +2191,15 @@ ProjectResult Forward_ProjectOffset(int fpp_type, float ping, float gren1 = FALS
     } else {
         static_credit = static_newmis_ms(fpp_type);
         max_ping_credit += dynamic_newmis_ms();
+    }
+
+    // Race (race-design.md 4, row 3): the command's whole age for every
+    // type, hand grenades included, no floor and no per-type cap.  With
+    // nobody to hit there is no bystander for the credit to be unfair to; past
+    // the caller's max_rewind_ms cap it starts late, a disadvantage only.
+    if (RewindFlagEnabled(REWIND_FULL_CREDIT)) {
+        max_ping_credit = 9999;
+        ping_floor = 0;
     }
 
     if (IsClownMode(CLOWN_FAST_PROJECTILES) && !FPP_IsGrenade(fpp_type))

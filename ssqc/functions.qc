@@ -6,6 +6,9 @@ void (entity pl) Menu_Close;
 void (float tno) playerSetTeam = {
 	local string st;
 	TeamFortress_TeamSet(tno);
+	// Race mode's join (Race_TeamJoin) decides the team: blue or nothing.
+	if (race_mode)
+		return;
 	self.team_no = tno;
 	stuffcmd(self, "color ");
 	st = ftos(TeamFortress_TeamGetColor (tno) - 1);
@@ -67,6 +70,8 @@ void () randomizeCaptains = {
 	local float teamno = 0;
 	local float capteam[4] = {0, 0, 0, 0};
 
+	if (race_mode)
+		return;
 	te = find(world, classname, "player");
 	while (te != world) {
 		if (te.captain == 9 && tmp < number_of_teams) {
@@ -89,6 +94,11 @@ void () randomizeTeams = {
 	local float teamno = 0;
 	local float randteam[4] = {0, 0, 0, 0};
 
+	// Race mode has one team, the racer's.
+	if (race_mode) {
+		sprint(self, PRINT_HIGH, "There are no teams to randomise in race mode.\n");
+		return;
+	}
 	te = find(world, classname, "player");
 	while (te != world) {
 		if (tmp >= number_of_teams) {

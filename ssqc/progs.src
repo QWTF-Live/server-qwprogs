@@ -17,12 +17,14 @@ defs.qc
 ../share/commondefs.qc
 ../share/common_helpers.qc
 qw.qc
+../share/race.qc
 debug.qc
 time.qc
 ../share/physics.qc
 ../share/playermove.qc
 ../share/weapons.qc
 ../share/prediction.qc
+../share/rtl.qc
 ../share/doorpred.qc
 ../share/classes.qc
 ../share/animate.qc
@@ -92,5 +94,9 @@ rotate.qc
 fo_logic.qc
 fo_math.qc
 fo_misc_info.qc
+worldsnap.qc
+racetrace.qc
+raceghost.qc
+race.qc
 playermove.qc
 #endlist

@@ -1461,6 +1461,11 @@ enum {
 // entity numbers: the client draws its laser sight from them.
 #define STAT_SENTRY_GUN         42
 #define STAT_SENTRY_ENEMY       43
+// Race mode, global so a spectator's clock reads the racer's (share/race.qc).
+#define STAT_RACE_STATE         44
+#define STAT_RACE_RUN_MS        45
+#define STAT_RACE_DELTA_MS      46   // live +/- against gold, ms; RACE_DELTA_NONE hidden
+#define STAT_RACE_SHOW          47   // 1 while the idle showcase plays the course's best run
 
 // Existing FTE prediction movement stats (PEXT2_PREDINFO), not mod stats.
 #define STAT_MOVEVARS_FRICTION        238

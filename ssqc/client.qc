@@ -1176,8 +1176,12 @@ void () PutClientInIntermission =
     self.modelindex = 0;
 }
 
+float Race_HoldsLevelChange();
 void () execute_changelevel = {
     local entity pos;
+
+    if (Race_HoldsLevelChange())
+        return;
 
     intermission_running = 1;
     intermission_exittime = time + 5;
@@ -1646,7 +1650,10 @@ void () ClientKill = {
     TeamFortress_RemoveTimers();
 
     // players can't suicide again for 10 seconds
-    if(!allowpracspawns)
+    // Race mode puts a racer who suicides back at the start at once (ssqc/race.qc).
+    if (race_mode)
+        self.race_suicide = TRUE;
+    if(!allowpracspawns && !race_mode)
     	self.suicide_time = time + 5 + random() * 5;
     else
     	self.suicide_time = time;
@@ -2529,6 +2536,8 @@ void () CheckRules = {
 };
 
 void () PlayerDeathThink = {
+    if (Race_HoldsRespawn(self))
+        return;
     if (self.flags & FL_ONGROUND)
         Corpse_Slow(self);
     if (self.deadflag == DEAD_DEAD) {
@@ -2934,6 +2943,7 @@ static void PlayerMovePreThink() {
 }
 
 void DoorNet_ConsumePush();
+void Race_CommandBegin();
 void () PlayerPreThink = {
     // With SV_RunClientCommand defined the engine calls this from its hook
     // path, which does not write the command's sequence and stamp onto the
@@ -2950,6 +2960,7 @@ void () PlayerPreThink = {
     PMD_BeginCommand(self);
     DoorNet_ConsumePush();
     CmdClock_Update();
+    Race_CommandBegin();
     self.pp_vel_pre = self.velocity;   // for the pusher-stop detector
 
     if (self.rj_trace_until > time)
@@ -3671,6 +3682,8 @@ void ClientsFlagUpdate(entity only);
 
 void FO_RefreshUserSettings(entity p);
 
+void Race_ClientConnect();
+void Race_Disconnect(entity p);
 void () ClientConnect = {
     // csqc is required, and the engine has already dropped anyone without it
     // (sv_csqc_required, set in worldspawn).
@@ -3723,6 +3736,7 @@ void () ClientConnect = {
     forceinfokey(self, "dupe", "1");
 
     TFL_CheckLogin(string_null);
+    Race_ClientConnect();
 
     if (cb_prematch)
         sprint(self, PRINT_HIGH, "Currently in \sprematch\s time\n");
@@ -3759,6 +3773,7 @@ void () CountMatchPlayersAndReset = {
 }
 
 void () ClientDisconnect = {
+    Race_Disconnect(self);
     self.dn_streamed_doors = FALSE;
     DoorNet_ClearRetirements(self);
     DoorNet_ClearCollisions(self);

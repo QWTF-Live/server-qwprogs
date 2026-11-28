@@ -25,6 +25,10 @@ static struct PMS_Data {
     float waterjump_time;
     float waterlevel, watertype;
     float feign_tfstate, feign_movetype;
+    // Race (share/race.qc): this lineage's phase, run clock, arming deadline,
+    // its own copy of the command chain the deadline is on, and the last
+    // command whose boundary it has decided.
+    float race_phase, race_ms, race_armed_at, race_clock, race_seq;
     // Per nudge slot, the command its push landed on in the lineage that
     // produced this state -- so a replay resumed from it does not land the
     // push again.  Part of the state rather than a global: a replay that
@@ -59,6 +63,7 @@ static struct {
     float waterjump_time;
     float waterlevel, watertype;
     float feign_tfstate;
+    float race_phase, race_ms, race_armed_at, race_clock, race_seq;
     float maxvelocity;
     float last_nudge;
     float nudge_fired[PM_NUDGES];   // the running copy of the state's
@@ -438,6 +443,11 @@ static void PM_SavePMS(PMS_Data *pmsd) {
     pmsd->watertype = pm.watertype;
     pmsd->feign_tfstate = pm.feign_tfstate;
     pmsd->feign_movetype = ent.movetype;
+    pmsd->race_phase = pm.race_phase;
+    pmsd->race_ms = pm.race_ms;
+    pmsd->race_armed_at = pm.race_armed_at;
+    pmsd->race_clock = pm.race_clock;
+    pmsd->race_seq = pm.race_seq;
     for (float i = 0; i < PM_NUDGES; i++)
         pmsd->nudge_fired[i] = pm.nudge_fired[i];
     pmsd->ride_ent = pm.ride_ent;
@@ -483,6 +493,11 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     pm.waterlevel = pmsd->waterlevel;
     pm.watertype = pmsd->watertype;
     pm.feign_tfstate = pmsd->feign_tfstate;
+    pm.race_phase = pmsd->race_phase;
+    pm.race_ms = pmsd->race_ms;
+    pm.race_armed_at = pmsd->race_armed_at;
+    pm.race_clock = pmsd->race_clock;
+    pm.race_seq = pmsd->race_seq;
     if (pm.feign_tfstate & TFSTATE_FEIGNED)
         ent.movetype = pmsd->feign_movetype;
     else if (game_state.is_player)
@@ -2785,6 +2800,29 @@ static float PM_CommandStep() {
     return Predict_CommandClockEnd(pm.interp_t, input_timelength, fix) - pm.interp_t;
 }
 
+// Race: the boundary decision of this lineage's command pm.seq, once each.
+// Arming is on the lineage's own chain, built exactly as the server builds
+// cmd_clock, so the float comparison is the server's (share/race.qc).
+static void PM_RaceBegin() {
+    if (pm.race_seq >= pm.seq)
+        return;
+    pm.race_seq = pm.seq;
+    float ph = pm.race_phase;
+    if (ph != RACE_HOLD && ph != RACE_ARMED)
+        return;
+    float fix = 0;
+    if (pstate_server.pmove.cmd_clock_fix_seq &&
+        pm.seq == pstate_server.pmove.cmd_clock_fix_seq)
+        fix = pstate_server.pmove.cmd_clock_fix;
+    pm.race_clock = Predict_CommandClockEnd(pm.race_clock, input_timelength, fix);
+    float after = Race_PhaseAt(ph, pm.race_armed_at, pm.race_clock);
+    if (Race_AdvanceFlags(ph, after) & RACE_ADV_RELEASED) {
+        pm.race_ms = 0;
+        pm.ent.velocity = '0 0 0';   // as the server's release
+    }
+    pm.race_phase = after;
+}
+
 static void PM_RecordViewBase() {
     if (!pmd_viewpass || pm.seq != clientcommandframe)
         return;
@@ -2815,6 +2853,11 @@ static void RunFrozenMovement(float endframe) {
 
     while (pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
+            break;
+        // A race hold releases at the top of the command, before PreThink;
+        // the walking loop runs this command (measured bit-exact, P6).
+        PM_RaceBegin();
+        if (pm.race_phase == RACE_RUNNING)
             break;
         PM_RecordViewBase();
         float step = PM_CommandStep();
@@ -2993,6 +3036,10 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
           !(pstate_server.tfstate & TFSTATE_FEIGNED)) ||
          ((pm.feign_tfstate & TFSTATE_FEIGNED) && ent.movetype == MOVETYPE_NONE));
 
+    // A lineage that already left the race hold walks, whatever the
+    // acknowledged movetype still says.
+    if (frozen && pm.race_phase == RACE_RUNNING)
+        frozen = FALSE;
     // The server's move picks by movetype before health (PMQC_TypeFor): a
     // player with no class yet has none and is noclip, not a corpse.
     float flying = pstate_server.movetype == MOVETYPE_NOCLIP ||
@@ -3013,12 +3060,17 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
 
     ASSERTF_GT(pm.seq, 0);
 
-    if (frozen)
+    if (frozen) {
         RunFrozenMovement(endframe);
+        if (pm.race_phase == RACE_RUNNING)
+            frozen = FALSE;   // released inside: walk on from pm.seq
+    }
 
     while (!frozen && pm.seq <= endframe) {
         if (!getinputstate(pm.seq))
             break;
+        PM_RaceBegin();
+        float race_msec = Race_CommandMsec();
 
         PM_RecordViewBase();
 
@@ -3105,6 +3157,8 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         // so recording it would journal a frame with its pushes left out.
         // The engine's player physics leaves .waterlevel alone, so take it
         // from the world rather than the entity.
+        if (pm.seq != clientcommandframe && pm.race_phase == RACE_RUNNING)
+            pm.race_ms += race_msec;
         if (pm.seq != clientcommandframe) {
             float wtype;
             PMD_Record(pm.seq, pm_moved_from, ent.origin, ent.velocity,
@@ -3893,6 +3947,13 @@ void PM_ServerUpdate() {
     pm.waterlevel = pstate_server.pmove.waterlevel;
     pm.watertype = pstate_server.pmove.watertype;
     pm.feign_tfstate = pstate_server.tfstate & (TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
+    // The race phase of the acknowledged command; its deadline is on the
+    // command chain, which the server_time of this state ends.
+    pm.race_phase = pstate_server.race_phase;
+    pm.race_ms = pstate_server.race_ms;
+    pm.race_armed_at = pstate_server.race_armed_at;
+    pm.race_clock = pstate_server.server_time;
+    pm.race_seq = pstate_server.seq;
     if (pm.feign_tfstate & TFSTATE_FEIGNED)
         pm.ent.movetype = pstate_server.movetype;
     else if (game_state.is_player)

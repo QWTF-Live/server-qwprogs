@@ -87,6 +87,10 @@ void () button_touch = {
         }
         return;
     }
+    // Only a press counts in race mode; recorded only, Race_CommandEnd acts
+    // on it (ssqc/race.qc).
+    if (race_mode && self.state != STATE_UP && self.state != STATE_TOP)
+        Race_Event(other, RCP_BUTTON, self);
     self.enemy = other;
     button_fire();
 };

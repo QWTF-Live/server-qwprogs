@@ -80,6 +80,7 @@ enumflags {
     REWIND_FORWARD_PROJ_SELFKNOCK,
     REWIND_FORWARD_DOORS,
     REWIND_PROJ_CROSSING,
+    REWIND_FULL_CREDIT,
 };
 
 string REWIND_DESC[] = {
@@ -88,6 +89,7 @@ string REWIND_DESC[] = {
     "forward projectile self-knockback",
     "open doors earlier for hpbs [requires rfd=1]",
     "catch a player and a projectile crossing paths within a frame",
+    "full projectile credit for the command's age, every type [race mode]",
 };
 
 const float REWIND_DEFAULT_FLAGS = REWIND_PROJ_FIRE |
@@ -230,6 +232,7 @@ float RJ_On();
 #define GAMEMODE_DUEL       4
 #define GAMEMODE_VOTE       8
 #define GAMEMODE_PUG        16
+#define GAMEMODE_RACE       32
 
 #define MSG_FLAGINFOINIT    1
 #define MSG_FLAGINFO        2
@@ -280,6 +283,8 @@ float RJ_On();
 #define MSG_PM_DOOR_PUSH    43
 #define MSG_PM_DOOR_RETIRE  44
 #define MSG_PM_DOOR_COLLIDE 45
+// Race mode events, reliable, to everyone (share/race.qc, RACEMSG_*).
+#define MSG_RACE            46
 
 // What happened to a player during one command, as each side saw it.  The
 // client records its own while predicting; the server records its own and
@@ -457,7 +462,7 @@ enum {
 // Private NOSPECS prediction packets and player-only door companions are not
 // recorded; changes to their paired SSQC/CSQC readers do not version demos.
 #define TFL_VER_INFOKEY "tfl_ver"
-#define TFL_VER 3
+#define TFL_VER 4
 
 // Separate from the above, and do not conflate them.  tfl_ver rides serverinfo
 // and answers "how do I interpret this game", for a client or an mvd.  This one
@@ -480,6 +485,7 @@ enum {
 #define TFL_VER_SHORTSCOREKEYS 1   // scoreboard stats moved to the short names
 #define TFL_VER_PADGATES       2   // each push volume ends with its team and class
 #define TFL_VER_PROJGROUND     3   // projectile position updates carry grounded state
+#define TFL_VER_RACE           4   // race: FOWP_RACE predict block, MSG_RACE, ENT_RACEGHOST, stats 44/45
 
 // v1 name, then the name it replaced.
 #define SBK_TEAM_APPARENT "stn"   // team as others see it; a spy's disguise

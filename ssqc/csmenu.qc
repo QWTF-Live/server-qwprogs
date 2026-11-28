@@ -213,7 +213,8 @@ void UpdateClientMOTD(entity pl) = {
         (clanbattle?GAMEMODE_CLAN:0) + 
         (quadmode?GAMEMODE_QUAD:0) + 
         (duelmode?GAMEMODE_DUEL:0) + 
-        (pugmode?GAMEMODE_PUG:0) + 
+        (pugmode?GAMEMODE_PUG:0) +
+        (race_mode?GAMEMODE_RACE:0) + 
         (votemode?GAMEMODE_VOTE:0)
     ));
     WriteFloat(MSG_MULTICAST, infokeyf(world, "rounds"));

@@ -163,6 +163,9 @@ var fo_menu FO_MENU_CLASS = {
         if(intermission) {
             Menu_Cancel();
         }
+        // Race boards are one class each: no random.
+        if (Race_Active())
+            FO_MENU_CLASS.options[9].state = FO_MENU_STATE_DISABLED;
     }
 };
 var fo_menu FO_MENU_DROPAMMO = {
@@ -901,6 +904,223 @@ void TF_Menu_Connect_Poll() {
     TF_Menu_Team(TRUE);
 }
 
+// ---------------------------------------------------------------- race
+// Race mode (csqc/race.qc) has no teams: the racer is always blue and
+// everyone else watches, so the game menu becomes the race menu.
+// Rows are relabelled every frame from the last RACEMSG_STATE.
+void TF_Menu_Race(float force);
+void TF_Menu_RaceCourse(float force);
+void TF_Menu_RaceTop10(float force);
+
+void Race_MenuPrimary();
+void Race_ToggleGhost();
+void Race_MenuUpdate();
+void Race_PickCourse();
+void Race_CourseUpdate();
+void Race_Top10Step(float d);
+void Race_Top10Update();
+
+var fo_menu FO_MENU_RACE = {
+    [0,0], [300,200], "Race", FO_MENU_FLAG_USE_MOUSE | FO_MENU_FLAG_CENTER | FO_MENU_FLAG_SHOW_SHORTCUTS | FO_MENU_FLAG_SHOW_VALUES | FO_MENU_FLAG_ALLOW_INTERMISSION, {
+        {"1","Join race","","Race the course; one racer at a time, for as long as they like",FO_MENU_STATE_NORMAL,{Race_MenuPrimary();},MENU_BUTTON},
+        {"2","Course","","Choose the course; a run in progress restarts on it",FO_MENU_STATE_NORMAL,{TF_Menu_RaceCourse(TRUE);},MENU_BUTTON},
+        {"3","Class","","Every board is one class",FO_MENU_STATE_NORMAL,{TF_Menu_Class(TRUE);},MENU_BUTTON},
+        {"4","Top 10","","The board for your class on this course",FO_MENU_STATE_NORMAL,{Race_AskTop10(WP_PlayerClass());},MENU_BUTTON},
+        {"5","Ghosts","","Which ghosts: the default (racing: gold and your PB; watching: the podium), all, or none",FO_MENU_STATE_NORMAL,{Race_ToggleGhost();},MENU_BUTTON},
+        {"6","Stop racing","","Leave the course free for someone else",FO_MENU_STATE_NORMAL,{localcmd("cmd unrace\n");Menu_Cancel();},MENU_BUTTON},
+        MenuSpacer,
+        {"7","Spectate","","Watch the racer",FO_MENU_STATE_NORMAL,{localcmd("observe\n");Menu_Cancel();},MENU_BUTTON},
+        {"8","Map Menu","","",FO_MENU_STATE_NORMAL,{showVoteMenu(TRUE);},MENU_BUTTON},
+        {"9","Options","","Client settings",FO_MENU_STATE_NORMAL,{TF_Menu_Options(TRUE);},MENU_BUTTON},
+        MenuSpacer,
+        {"0","Main Menu","","",FO_MENU_STATE_NORMAL,{localcmd("tf_menu main\n"); Menu_Cancel();},MENU_BUTTON},
+    }, 12, TRUE, { Race_MenuUpdate(); }
+};
+
+var fo_menu FO_MENU_RACE_COURSE = {
+    [0,0], [300,200], "Course", FO_MENU_FLAG_USE_MOUSE | FO_MENU_FLAG_CENTER | FO_MENU_FLAG_SHOW_SHORTCUTS | FO_MENU_FLAG_SHOW_VALUES, {
+        {"1","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        {"2","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        {"3","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        {"4","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        {"5","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        {"6","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        {"7","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        {"8","","","",FO_MENU_STATE_HIDDEN,{Race_PickCourse();},MENU_BUTTON},
+        MenuSpacer,
+        {"0","Back","","",FO_MENU_STATE_NORMAL,{TF_Menu_Race(2);},MENU_BUTTON},
+    }, 10, TRUE, { Race_CourseUpdate(); }
+};
+
+var fo_menu FO_MENU_RACE_TOP10 = {
+    [0,0], [300,200], "Top 10", FO_MENU_FLAG_USE_MOUSE | FO_MENU_FLAG_CENTER | FO_MENU_FLAG_SHOW_SHORTCUTS | FO_MENU_FLAG_SHOW_VALUES | FO_MENU_FLAG_ALLOW_INTERMISSION, {
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        {"","","","",FO_MENU_STATE_HIDDEN,{},MENU_BUTTON},
+        MenuSpacer,
+        {"8","Previous class","","",FO_MENU_STATE_NORMAL,{Race_Top10Step(-1);},MENU_BUTTON},
+        {"9","Next class","","",FO_MENU_STATE_NORMAL,{Race_Top10Step(1);},MENU_BUTTON},
+        {"0","Back","","",FO_MENU_STATE_NORMAL,{TF_Menu_Race(2);},MENU_BUTTON},
+    }, 14, TRUE, { Race_Top10Update(); }
+};
+
+static float Race_MenuRacePhase() {
+    // The racer's own phase is predicted; anyone else has the broadcast.
+    return (race_cl_role == 1 && pstate_server.race_phase != RACE_NONE) ? pstate_server.race_phase : race_cl_phase;
+}
+
+static float Race_Running(float ph) {
+    return ph == RACE_HOLD || ph == RACE_ARMED || ph == RACE_RUNNING;
+}
+
+// A true spectator has to `join` first; a player who has just connected (no
+// team yet, which IsSpectator also counts) joins with `race` itself.
+float Race_IsSpectator() {
+    return stof(getplayerkeyvalue(player_localnum, "*spectator"));
+}
+
+void Race_MenuPrimary() {
+    if (Race_IsSpectator()) {
+        localcmd("join\n");
+        Menu_Cancel();
+        return;
+    }
+    localcmd("cmd race\n");
+    // A class first: the server starts the run once there is one.
+    if (!WP_PlayerClass())
+        TF_Menu_Class(TRUE);    // over this menu (2 would refuse while one is open)
+    else
+        Menu_Cancel();
+}
+
+// fo_race_ghosts: the default, then all, then none.
+void Race_ToggleGhost() {
+    float g = CVARF(fo_race_ghosts);
+    cvar_set("fo_race_ghosts", g < 0 ? "15" : (g ? "0" : "-1"));
+}
+
+void Race_MenuUpdate() {
+    float spec = Race_IsSpectator();
+    float ph = Race_MenuRacePhase();
+    fo_menu_option* o = &FO_MENU_RACE.options[0];
+    if (spec)
+        o->name = "Join game";
+    else if (race_cl_role == 1)
+        o->name = Race_Running(ph) ? "Restart run" : "Start run";
+    else
+        o->name = race_cl_racer != "" ? sprintf("%s is racing", race_cl_racer) : "Join race";
+    // Someone else has the course: nothing to join until they stop.
+    o->state = (!spec && race_cl_role != 1 && race_cl_racer != "") ? FO_MENU_STATE_DISABLED
+                                                                    : FO_MENU_STATE_NORMAL;
+
+    FO_MENU_RACE.options[1].value = race_cl_course;
+    FO_MENU_RACE.options[1].state = race_cl_role == 1 ? FO_MENU_STATE_NORMAL : FO_MENU_STATE_DISABLED;
+    float pc = WP_PlayerClass();
+    FO_MENU_RACE.options[2].value = pc ? ClassToString(pc) : "-";
+    FO_MENU_RACE.options[2].state = spec ? FO_MENU_STATE_DISABLED : FO_MENU_STATE_NORMAL;
+    float gm = CVARF(fo_race_ghosts);
+    FO_MENU_RACE.options[4].value = gm < 0 ? "default" : (gm == RACE_SEE_ALL ? "all" : (gm ? "some" : "off"));
+    FO_MENU_RACE.options[5].state = race_cl_role == 1 ? FO_MENU_STATE_NORMAL : FO_MENU_STATE_DISABLED;
+    FO_MENU_RACE.options[7].state = spec ? FO_MENU_STATE_DISABLED : FO_MENU_STATE_NORMAL;
+    if (intermission)
+        Menu_Cancel();
+}
+
+
+void Race_PickCourse() {
+    float c = MenuActionIndex;
+    if (c < race_cl_ncourses)
+        localcmd(sprintf("cmd course %s\n", rcc_slug[c]));
+    TF_Menu_Race(2);
+}
+
+void Race_CourseUpdate() {
+    for (float i = 0; i < RACE_MAX_COURSES; i++) {
+        fo_menu_option* o = &FO_MENU_RACE_COURSE.options[i];
+        if (i >= race_cl_ncourses) {
+            o->name = "";
+            o->value = "";
+            o->state = FO_MENU_STATE_HIDDEN;
+            continue;
+        }
+        o->name = rcc_name[i];
+        o->value = sprintf("%d cp%s", rcc_ncp[i], (rcc_flags[i] & RACE_CF_RANKED) ? "" : ", unranked");
+        o->state = (i == race_cl_course_idx || (rcc_flags[i] & RACE_CF_BAD)) ? FO_MENU_STATE_DISABLED
+                                                                             : FO_MENU_STATE_NORMAL;
+    }
+    if (!race_cl_have_courses)
+        FO_MENU_RACE_COURSE.title = "Course (loading)";
+    else
+        FO_MENU_RACE_COURSE.title = "Course";
+}
+
+
+void Race_Top10Step(float d) {
+    // Classes 1..9, and 0 for all of them; there is no random board.
+    Race_AskTop10((rct_class + d + 10) % 10);
+}
+
+void Race_Top10Update() {
+    FO_MENU_RACE_TOP10.title = sprintf("Top 10: %s - %s", rct_course, rct_class ? ClassToString(rct_class) : "All");
+    for (float i = 0; i < 10; i++) {
+        fo_menu_option* o = &FO_MENU_RACE_TOP10.options[i];
+        if (i < rct_n) {
+            o->name = sprintf("%d. %s%s", rct_rank[i], rct_name[i],
+                              rct_class ? "" : strcat(" (", ClassToString(rct_cls[i]), ")"));
+            o->value = Race_FormatUs(rct_us[i]);
+            o->state = FO_MENU_STATE_NORMAL;
+        } else if (i == 0) {
+            o->name = "No times yet";
+            o->value = "";
+            o->state = FO_MENU_STATE_DISABLED;
+        } else {
+            o->name = "";
+            o->value = "";
+            o->state = FO_MENU_STATE_HIDDEN;
+        }
+    }
+}
+
+
+// force: 1 opens, or closes when already open; 2 opens.
+void TF_Menu_Race(float force) {
+    if (web_any())
+        return;
+    if (fo_hud_menu_active && CurrentMenu == &FO_MENU_RACE && force != 2) {
+        Menu_Cancel();
+        return;
+    }
+    if (fo_hud_menu_active && !force)
+        return;
+    CurrentMenu = &FO_MENU_RACE;
+    fo_hud_menu_active = TRUE;
+}
+
+void TF_Menu_RaceCourse(float force) {
+    if (!race_cl_have_courses) {
+        race_cl_info_next = time + 2;
+        localcmd("cmd raceinfo\n");
+    }
+    CurrentMenu = &FO_MENU_RACE_COURSE;
+    fo_hud_menu_active = TRUE;
+}
+
+void TF_Menu_RaceTop10(float force) {
+    if (web_any())
+        return;
+    if (fo_hud_menu_active && CurrentMenu != &FO_MENU_RACE && CurrentMenu != &FO_MENU_RACE_TOP10 && !force)
+        return;
+    CurrentMenu = &FO_MENU_RACE_TOP10;
+    fo_hud_menu_active = TRUE;
+}
+
 void TF_Menu_Game(float force) = {
     if(fo_hud_menu_active && (CurrentMenu == &FO_MENU_GAME || CurrentMenu == &FO_MENU_GAME_SPECTATOR
                             || CurrentMenu == &FO_MENU_GAME_WEB)) {
@@ -910,6 +1130,10 @@ void TF_Menu_Game(float force) = {
     if(fo_hud_menu_active && !force)
         return;
 
+    if (Race_Active() && !web_any()) {
+        TF_Menu_Race(force);
+        return;
+    }
     if (web_any()) {
         CurrentMenu = &FO_MENU_GAME_WEB;
     } else if (IsSpectator()) {
@@ -950,6 +1174,10 @@ void TF_Menu_Track() = {
 
 void TF_Menu_Team(float force) = {
     if (web_any()) return;  // embedded viewer: not a participant
+    if (Race_Active()) {    // no teams: the racer is always blue
+        TF_Menu_Race(force);
+        return;
+    }
     if(fo_hud_menu_active && CurrentMenu == &FO_MENU_TEAM && force != 2) {
         Menu_Cancel();
         return;

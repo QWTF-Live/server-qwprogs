@@ -77,6 +77,7 @@ void () main = {
 entity lastspawn;
 
 // use this for post world being setup (and entities loaded)
+void Race_Init();
 void WorldSpawnPost() 
 {
     loadloc();
@@ -92,6 +93,7 @@ void WorldSpawnPost()
     auto_pug_team = CF_GetSetting("apt", "auto_pug_team", "1");
 
     InitAnnounce();
+    Race_Init();
 }
 
 void () worldspawn = {
@@ -364,6 +366,10 @@ void () worldspawn = {
     globalstat(STAT_NOFIRE, EV_FLOAT, "stat_nofire");
     globalstat(STAT_TEAMNO_ATTACK, EV_FLOAT, "team_no_attack");
     globalstat(STAT_ORG_GAME, EV_FLOAT, "org_game");
+    globalstat(STAT_RACE_STATE, EV_FLOAT, "race_stat_state");
+    globalstat(STAT_RACE_RUN_MS, EV_FLOAT, "race_stat_ms");
+    globalstat(STAT_RACE_DELTA_MS, EV_FLOAT, "race_stat_delta");
+    globalstat(STAT_RACE_SHOW, EV_FLOAT, "race_stat_show");
 
     // Logins are required exactly in the modes whose stats have to be
     // attributable, and nowhere else -- there is no longer an "flr" setting to
@@ -372,8 +378,9 @@ void () worldspawn = {
     //
     // Read from localinfo rather than the quadmode/pugmode globals: those are
     // not set until the first client connects, and this runs at worldspawn.
+    race_mode = CF_GetSetting("race", "race", "off");
     login_required = (CF_GetSetting("quadmode", "quadmode", "off") ||
-                      CF_GetSetting("pug", "pug", "off"));
+                      CF_GetSetting("pug", "pug", "off") || race_mode);
     login_allow_nonce = CF_GetSetting("lgn", "login_nonce", "1");
 
     entity worldspawnent;
@@ -506,8 +513,10 @@ void AddToBodyQueue(entity ent) {
 };
 
 void DoorNet_BeginFrame();
+void Race_Frame();
 void () StartFrame = {
     DoorNet_BeginFrame();
+    Race_Frame();
     SpawnProtect_Pulse();
     DoorNet_Frame();
     PMQC_ServerVars();

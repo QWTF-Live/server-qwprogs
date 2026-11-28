@@ -16,11 +16,13 @@ settings.qc
 profile.qc
 ../share/commondefs.qc
 ../share/common_helpers.qc
+../share/race.qc
 ../share/common_vote.qc
 ../share/physics.qc
 ../share/playermove.qc
 ../share/weapons.qc
 ../share/prediction.qc
+../share/rtl.qc
 ../share/doorpred.qc
 ../share/classes.qc
 ../share/animate.qc
@@ -29,9 +31,12 @@ weapon_predict.qc
 pmdebug.qc
 doorpred.qc
 pmove.qc
+race.qc
+raceview.qc
 tfx.qc
 sui_sys.qc
 vote.qc
+racehud.qc
 status.qc
 menu.qc
 particles.qc

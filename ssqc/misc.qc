@@ -193,7 +193,7 @@ void () barrel_explode = {
     WriteCoord(4, self.origin_y);
     WriteCoord(4, (self.origin_z + 32));
     multicast(self.origin, 1);
-    remove(self);
+    dremove(self);
 };
 
 void () misc_explobox = {
@@ -785,7 +785,7 @@ void() glass_die =
 			sound(self, CHAN_VOICE, self.noise2, 1, 1);
 		}
 	}
-	remove(self);
+	dremove(self);
 };
 
 void() func_glass = 

@@ -3,6 +3,9 @@ void Menu_Cancel();
 // TRUE --> capture input
 // FALSE --> pass input on
 float(float evtype, float scanx, float chary, float devid) CSQC_InputEvent = {
+    if (race_view_on)
+        return RaceView_Input(evtype, scanx, chary, devid);
+
     // Either web client: Escape opens our own menu instead of the engine's
     // system menu, which has no place in an embedded page. Only the closed
     // case is handled here -- when one of ours is already up, the block below

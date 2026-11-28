@@ -189,6 +189,11 @@ void (entity pe) SetEquipmentForPlayer = {
 }
 
 void (float cap1, float cap2) CaptainMode = {
+    // Race mode has one team, the racer's.
+    if (race_mode) {
+        sprint(self, PRINT_HIGH, "There is no captain mode in race mode.\n");
+        return;
+    }
     captainmode = 1;
     bprint(PRINT_HIGH, "\x10\sCaptain Mode\s\x11\s:\s All available players are now Observers\n");
     local string st = 0;
@@ -1503,6 +1508,9 @@ void (string cmd) SV_ParseClientCommand = {
             self.pending_track = 0;   // tracked, untracked, or nonsense
         return;
     }
+
+    if (Race_ClientCommand(argv(0), argv(1)))
+        return;
 
     isProcessed = ParseCmds(cmd, argv(0), argv(1), argv(2));
 

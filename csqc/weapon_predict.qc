@@ -1387,6 +1387,8 @@ static void WP_Special() {
     float cooldown = 0;
     switch (WP_PlayerClass()) {
         case PC_SCOUT:
+            if (tf_config.new_balance_flags & NBF_NO_SCOUT_DASH)
+                return;   // CF_Scout_Dash refuses it, cooldown and all
             cooldown = 1;
             if (PM_Enabled() && IsEffectFrame()) {
                 PM_AddNudgeDash(pstate_pred.seq, wp_move_angles);

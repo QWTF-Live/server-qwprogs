@@ -1866,6 +1866,14 @@ static void TflCheckConfigUpdate() {
         update = TRUE;
     }
 
+    float nbf = tf_config.new_balance_flags & ~NBF_NO_SCOUT_DASH;
+    if (!scoutdash)
+        nbf |= NBF_NO_SCOUT_DASH;
+    if (nbf != tf_config.new_balance_flags) {
+        tf_config.new_balance_flags = nbf;
+        update = TRUE;
+    }
+
 
 
     CONFIG_UPDATE(TRUE,  "rewind", rewind_flags);

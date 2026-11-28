@@ -699,8 +699,6 @@ void () DecodeLevelParms = {
         // disable resupply giving grenades (1-bit for gren1, 2-bit for gren2)
         disable_resup_gren = CF_GetSetting("drg", "disable_resup_gren", "0");
 
-        // solid detpack toggle [0]
-        solid_detpack = CF_GetSetting("sdp", "solid_detpack", "0");
         // All Walls Block EMP [0]
         walls_block_emp = CF_GetSetting("wbp", "walls_block_emp", "0");
 
@@ -872,7 +870,6 @@ void () DecodeLevelParms = {
             Role_None.gren2_limits[7] = PC_PYRO_GRENADE_MAX_2;
             Role_None.gren2_limits[8] = PC_SPY_GRENADE_MAX_2;
             Role_None.gren2_limits[9] = PC_ENGINEER_GRENADE_MAX_2;
-            solid_detpack = FALSE;
             walls_block_emp = FALSE;
             solid_nailgren = FALSE;
             scoutscanspike = TRUE;
@@ -935,7 +932,6 @@ void () DecodeLevelParms = {
             Role_None.gren2_limits[7] = 4;
             Role_None.gren2_limits[8] = 4;
             Role_None.gren2_limits[9] = 4;
-            solid_detpack = TRUE;
             walls_block_emp = FALSE;
             solid_nailgren = TRUE;
             scoutscanspike = FALSE;
@@ -976,7 +972,6 @@ void () DecodeLevelParms = {
             old_hp_armor = TRUE;
             //server_sbflaginfo = FALSE;
             localcmd("localinfo server_sbflaginfo 0\n");
-            solid_detpack = TRUE;
             walls_block_emp = FALSE;
             Role_None.gren2_limits[1] = 3;
             Role_None.gren2_limits[3] = 2;

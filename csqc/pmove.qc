@@ -368,6 +368,15 @@ static void PM_PushVolumes(entity ent) {
     }
 }
 
+// A player on a team walks, except one with no class yet, whom the server has
+// in noclip (tfort.qc).  The fly and noclip movetypes are taken from the
+// server's; anything else -- a freeze, a feign -- has its own handling.
+static float PM_PlayerMovetype() {
+    if (pstate_server.movetype == MOVETYPE_NOCLIP || pstate_server.movetype == MOVETYPE_FLY)
+        return pstate_server.movetype;
+    return MOVETYPE_WALK;
+}
+
 static const float NHIST = 21;
 struct PM_History {
     vector org, vel;
@@ -477,7 +486,7 @@ static void PM_ActivatePMS(PMS_Data *pmsd) {
     if (pm.feign_tfstate & TFSTATE_FEIGNED)
         ent.movetype = pmsd->feign_movetype;
     else if (game_state.is_player)
-        ent.movetype = MOVETYPE_WALK;
+        ent.movetype = PM_PlayerMovetype();
     for (float i = 0; i < PM_NUDGES; i++)
         pm.nudge_fired[i] = pmsd->nudge_fired[i];
     pm.ride_ent = pmsd->ride_ent;
@@ -2971,7 +2980,11 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
           !(pstate_server.tfstate & TFSTATE_FEIGNED)) ||
          ((pm.feign_tfstate & TFSTATE_FEIGNED) && ent.movetype == MOVETYPE_NONE));
 
-    if (!frozen && !game_state.is_spectator && !game_state.is_alive) {
+    // The server's move picks by movetype before health (PMQC_TypeFor): a
+    // player with no class yet has none and is noclip, not a corpse.
+    float flying = pstate_server.movetype == MOVETYPE_NOCLIP ||
+                   pstate_server.movetype == MOVETYPE_FLY;
+    if (!frozen && !game_state.is_spectator && !game_state.is_alive && !flying) {
         RunDeadMovement(endframe);
         if (pstate_pred.tfstate & TFSTATE_FEIGNED)
             pm.feign_tfstate = pstate_pred.tfstate & (TFSTATE_FEIGNED | TFSTATE_CANT_MOVE);
@@ -3789,7 +3802,7 @@ void PM_ServerUpdate() {
     if (pm.feign_tfstate & TFSTATE_FEIGNED)
         pm.ent.movetype = pstate_server.movetype;
     else if (game_state.is_player)
-        pm.ent.movetype = MOVETYPE_WALK;
+        pm.ent.movetype = PM_PlayerMovetype();
 
     if (servercommandframe < rj_trace_until_seq)
         rj_trace("C: sv scf=%.0f svt=%.3f org=%v vel=%v\n",
@@ -3852,7 +3865,7 @@ void PM_Refresh() {
     entity ent = pm.ent;
     if (game_state.is_player) {
         ent.owner = edict_num(player_localentnum);
-        ent.movetype = MOVETYPE_WALK;
+        ent.movetype = PM_PlayerMovetype();
         ent.solid = SOLID_SLIDEBOX;
     } else {
         ent.owner = world;  // Needs more than this for spec..

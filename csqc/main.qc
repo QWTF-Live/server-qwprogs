@@ -381,10 +381,15 @@ noref void(float width, float height, float menushown) CSQC_UpdateView = {
         mask |= WPP_ViewModelMask();
     addentities(mask);
 
-    if (PM_Enabled())
-        PM_UpdateView();
-    else
+    // At intermission the engine has the view at the intermission camera, and
+    // the viewmodel's predraw that runs the replay is not added: the eye it
+    // would draw is the last replay, wherever the round left us.
+    if (PM_Enabled()) {
+        if (!intermission)
+            PM_UpdateView();
+    } else {
         PM_SpecView();
+    }
     // After the replay, so a door is drawn at the clock of the eye just placed.
     DoorPred_AddToScene();
     WP_DrawSentryRange();

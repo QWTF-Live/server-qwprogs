@@ -49,6 +49,10 @@ enumflags {
 
     FOWP_PMOVE,
     FOWP_FILTER_ENTS,
+    // Who blocks this player's movement.  Last, and sent only to a client
+    // replaying its movement: qwbot reads the groups in this order and stops.
+    // A level, refreshed with the rotation's first group.
+    FOWP_BODIES,
     FOWP_LAST,
 };
 const float FOWP_ALL = FOWP_LAST - 1;
@@ -272,6 +276,23 @@ enumflags {
 };
 
 static float MAX_FILTER_ENTS = 4;
+// The boxes that block this player's movement, for the replay (FOWP_BODIES):
+// other players, buildings, solid nail grenades -- at most this many, the
+// nearest within PB_REACH (plus a quarter second of our own travel).  Each
+// carries a tag: its hull, which of its velocity follows, and for a player the
+// last command it moved by.
+const float MAX_BODIES = 8;
+const float PB_HULL = 3;       // the hull, one of:
+const float PB_PLAYER = 0;     //   a player's
+const float PB_FEIGN = 1;      //   spy.qc's feign box
+const float PB_BOX = 2;        //   its own mins and maxs follow, as chars
+const float PB_AIR = 4;        // falls: the client carries it under gravity
+const float PB_VXY = 8;        // horizontal velocity follows
+const float PB_VZ = 16;        // vertical velocity follows
+const float PB_CMD = 32;       // a player's last command follows: yaw, forward, side, msec
+const float PB_JUMP = 64;      // ... with the jump button down
+const float PB_HELD = 128;     // the move's jump latch is set (PMF_JUMP_HELD)
+const float PB_REACH = 512;
 
 // How many consecutive updates each filter entry is repeated in.  The predict
 // state goes over an unreliable multicast (MULTICAST_ONE_NOSPECS), and this
@@ -333,6 +354,21 @@ struct predict_tf_state {
     int prng_base[PRNG_NUM_STATES];
 
     float no_grenades_1, no_grenades_2, primed_gren_type, primed_gren_exp;
+
+    // The boxes near this one that block its movement, nearest first, where
+    // the server has them as this state is sent: tag (PB_*), origin,
+    // velocity, and for PB_BOX the box.  See FOWP_BODIES.
+    float num_bodies;
+    float body_tag[MAX_BODIES];
+    // Per axis: a vector array here overran the filter list after it (the
+    // server read garbage entities from it and stopped on a boundcheck).
+    float body_x[MAX_BODIES], body_y[MAX_BODIES], body_z[MAX_BODIES];
+    float body_vx[MAX_BODIES], body_vy[MAX_BODIES], body_vz[MAX_BODIES];
+    float body_lx[MAX_BODIES], body_ly[MAX_BODIES], body_lz[MAX_BODIES];
+    float body_hx[MAX_BODIES], body_hy[MAX_BODIES], body_hz[MAX_BODIES];
+    // A player's last command, which the client repeats to carry the box:
+    // yaw as the command's short, forward and side move, length in ms.
+    float body_yaw[MAX_BODIES], body_fm[MAX_BODIES], body_sm[MAX_BODIES], body_ms[MAX_BODIES];
 
     float num_filter_ents;
 #ifdef SSQC
@@ -646,6 +682,132 @@ static float PMState_Waterjump(entity e) {
     return (e.velocity.z < 0 || (e.flags & FL_ONGROUND)) ? 0 : e.teleport_time;
 }
 
+// Whether one of a box's dimensions fits the codec's char.
+#define PB_CHAR(v) ((v) == floor(v) && (v) >= -128 && (v) <= 127)
+
+// The boxes p's movement is blocked by, by the rules the engine's clip applies
+// to the move's trace (World_ClipToLinks): solid BBOX or SLIDEBOX (players are
+// SLIDEBOX, the dead and the gone NOT, triggers and corpses pass), in a
+// dimension p's movement mask includes -- dimension_move when set, so a spawn
+// pass-through player passes everyone and everyone passes them -- with a size
+// (points never meet a sized mover), and not p's own (a building while it goes
+// up) nor its owner.  Only those near enough to meet before the client hears
+// again, nearest first.  Their origins ride here rather than coming from the
+// engine's snapshot: the client is handed a player's lerped, which put a
+// strafing player several units along its velocity, inside us, and the replay
+// started stuck in it; and its traces never meet a networked box at all.
+static float Predict_MoveBlockers(entity p) {
+    entity near[MAX_BODIES];
+    float dist[MAX_BODIES];
+    float n = 0;
+    float reach = PB_REACH + vlen(p.velocity) * 0.25;
+    int moves = (int)(p.dimension_move ? p.dimension_move : p.dimension_hit);
+    int count;
+    // The broad phase measures to each box, approximately: pad it.
+    entity* found = findradius_list(p.origin, reach + 64, count);
+    for (int i = 0; i < count; i++) {
+        entity e = found[i];
+        if (e == p || e.owner == p || p.owner == e)
+            continue;
+        if (e.solid != SOLID_SLIDEBOX && e.solid != SOLID_BBOX)
+            continue;
+        if (!(moves & (int)e.dimension_solid) || !e.size_x)
+            continue;
+        if (e.skin < 0 && e.skin != CONTENT_SOLID)
+            continue;   // forced contents the move does not hit
+        float d = vlen(e.origin - p.origin);
+        if (d > reach || (n == MAX_BODIES && d >= dist[n - 1]))
+            continue;
+        if (e.classname != "player" &&
+            !(PB_CHAR(e.mins_x) && PB_CHAR(e.mins_y) && PB_CHAR(e.mins_z) &&
+              PB_CHAR(e.maxs_x) && PB_CHAR(e.maxs_y) && PB_CHAR(e.maxs_z)))
+            continue;   // every box the mod sets is whole and small
+        // Insert in distance order, dropping the farthest when full.
+        float j = n < MAX_BODIES ? n++ : n - 1;
+        for (; j > 0 && dist[j - 1] > d; j--) {
+            near[j] = near[j - 1];
+            dist[j] = dist[j - 1];
+        }
+        near[j] = e;
+        dist[j] = d;
+    }
+    predict_tf_state* ps = &p.predict_state;
+    float changed = ps->num_bodies != n;
+    for (float k = 0; k < n; k++) {
+        entity b = near[k];
+        float tag = PB_BOX;
+        if (b.classname == "player")
+            tag = b.maxs_z < 0 ? PB_FEIGN : PB_PLAYER;
+        // Whole units a second: the carry over the replay's 0.3 s at most moves
+        // a box 0.15u for the rounding, and a short is half a float's bytes.
+        vector v = [rint(b.velocity_x), rint(b.velocity_y), rint(b.velocity_z)];
+        // Gravity: a player off the ground, and a thrown thing still moving.
+        if (!(b.flags & FL_ONGROUND) &&
+            (b.movetype == MOVETYPE_WALK ||
+             ((b.movetype == MOVETYPE_TOSS || b.movetype == MOVETYPE_BOUNCE ||
+               b.movetype == MOVETYPE_STEP) && v != '0 0 0')))
+            tag |= PB_AIR;
+        else
+            v_z = 0;   // the client does not carry it up or down
+        if (b.movetype == MOVETYPE_FLY || b.movetype == MOVETYPE_NOCLIP)
+            v_z = rint(b.velocity_z);
+        if (v_x || v_y)
+            tag |= PB_VXY;
+        if (v_z)
+            tag |= PB_VZ;
+        float box = (tag & PB_HULL) == PB_BOX;
+        vector lo = box ? b.mins : '0 0 0';
+        vector hi = box ? b.maxs : '0 0 0';
+        // The command the player last moved by: the client runs the move on
+        // the box with it, as the engine's prediction does with other
+        // players, rather than carrying it along its velocity.
+        float yaw = 0, fm = 0, sm = 0, ms = 0;
+        if ((tag & PB_HULL) == PB_PLAYER) {
+            fm = b.movement_x;
+            sm = b.movement_y;
+            if (b.button2)
+                tag |= PB_JUMP;
+            if (b.pmove_flags & PMF_JUMP_HELD)
+                tag |= PB_HELD;
+            if (fm || sm || (tag & PB_JUMP)) {
+                tag |= PB_CMD;
+                int q = (int)rint(b.v_angle_y * (65536 / 360)) & 65535i;
+                if (q >= 32768i)
+                    q -= 65536i;
+                yaw = q;
+                ms = bound(1, rint(b.cmd_len * 1000), 255);
+            }
+        }
+        if (ps->body_tag[k] != tag || ps->body_x[k] != b.origin_x ||
+            ps->body_y[k] != b.origin_y || ps->body_z[k] != b.origin_z ||
+            ps->body_vx[k] != v_x || ps->body_vy[k] != v_y || ps->body_vz[k] != v_z ||
+            ps->body_lx[k] != lo_x || ps->body_ly[k] != lo_y || ps->body_lz[k] != lo_z ||
+            ps->body_hx[k] != hi_x || ps->body_hy[k] != hi_y || ps->body_hz[k] != hi_z ||
+            ps->body_yaw[k] != yaw || ps->body_fm[k] != fm || ps->body_sm[k] != sm ||
+            ps->body_ms[k] != ms)
+            changed = TRUE;
+        ps->body_tag[k] = tag;
+        ps->body_x[k] = b.origin_x;
+        ps->body_y[k] = b.origin_y;
+        ps->body_z[k] = b.origin_z;
+        ps->body_vx[k] = v_x;
+        ps->body_vy[k] = v_y;
+        ps->body_vz[k] = v_z;
+        ps->body_lx[k] = lo_x;
+        ps->body_ly[k] = lo_y;
+        ps->body_lz[k] = lo_z;
+        ps->body_hx[k] = hi_x;
+        ps->body_hy[k] = hi_y;
+        ps->body_hz[k] = hi_z;
+        ps->body_yaw[k] = yaw;
+        ps->body_fm[k] = fm;
+        ps->body_sm[k] = sm;
+        ps->body_ms[k] = ms;
+    }
+    ps->num_bodies = n;
+    return changed;
+}
+
 static float Prediction_ChangedMask(entity player, entity src) {
     float mask = 0;
 
@@ -702,6 +864,11 @@ static float Prediction_ChangedMask(entity player, entity src) {
     if (player == src && player.predict_state.num_filter_ents > 0)
         mask |= FOWP_FILTER_ENTS;
 
+    // Returned, not set through a pointer to mask: the bit set that way was
+    // gone again by the end of this function.
+    if (player == src && (player.predict_flags & PF_PMOVE) && Predict_MoveBlockers(player))
+        mask |= FOWP_BODIES;
+
     // The correction is an entity field with no top-level twin in the predict
     // state, so it is compared by hand against the pmove shadow.
     if (player.predict_state.pmove.cmd_clock_fix != src.cmd_clock_fix ||
@@ -757,6 +924,10 @@ static float Prediction_ChangedMask(entity player, entity src) {
     if (player.pred_forcebit < FOWP_FIRST_PERIODIC || player.pred_forcebit > FOWP_LAST_PERIODIC)
         player.pred_forcebit = FOWP_FIRST_PERIODIC;
     mask |= player.pred_forcebit;
+    // A level outside the rotation's range (it sits last for qwbot): refresh
+    // it with the rotation's first group.
+    if (player.pred_forcebit == FOWP_FIRST_PERIODIC)
+        mask |= FOWP_BODIES;
     // An engine ACK does not prove the private QuakeC block was received.
     // Keep it with each movement seed until the client confirms its contents.
     if (player.pred_pmstate_id != player.pred_pmstate_ack)
@@ -765,6 +936,9 @@ static float Prediction_ChangedMask(entity player, entity src) {
     // a client that does not run the replay.
     if (!(player.predict_flags & (PF_PMOVE | PF_POS)))
         mask &= ~FOWP_PMSTATE;
+    // Only a client replaying its own movement collides with anyone.
+    if (player != src || !(player.predict_flags & PF_PMOVE))
+        mask &= ~FOWP_BODIES;
 
     return mask;
 }
@@ -1292,6 +1466,47 @@ void TFL_RecvPredictState() {
         COMM(Byte, no_grenades_2);
         COMM(Byte, primed_gren_type);
         COMM(Float, primed_gren_exp);
+    }
+
+    if (mask & FOWP_BODIES) {
+        COMM(Byte, num_bodies);
+        for (float i = 0; i < GETF(num_bodies); i++) {
+            COMM(Byte, body_tag[i]);
+            float tag = GETF(body_tag[i]);
+            COMM(Coord, body_x[i]);
+            COMM(Coord, body_y[i]);
+            COMM(Coord, body_z[i]);
+            if (tag & PB_VXY) {
+                COMM(Short, body_vx[i]);
+                COMM(Short, body_vy[i]);
+            } else {
+                GETF(body_vx[i]) = 0;
+                GETF(body_vy[i]) = 0;
+            }
+            if (tag & PB_VZ)
+                COMM(Short, body_vz[i]);
+            else
+                GETF(body_vz[i]) = 0;
+            if ((tag & PB_HULL) == PB_BOX) {
+                COMM(Char, body_lx[i]);
+                COMM(Char, body_ly[i]);
+                COMM(Char, body_lz[i]);
+                COMM(Char, body_hx[i]);
+                COMM(Char, body_hy[i]);
+                COMM(Char, body_hz[i]);
+            }
+            if (tag & PB_CMD) {
+                COMM(Short, body_yaw[i]);
+                COMM(Short, body_fm[i]);
+                COMM(Short, body_sm[i]);
+                COMM(Byte, body_ms[i]);
+            } else {
+                GETF(body_yaw[i]) = 0;
+                GETF(body_fm[i]) = 0;
+                GETF(body_sm[i]) = 0;
+                GETF(body_ms[i]) = 0;
+            }
+        }
     }
 
 #ifdef SSQC

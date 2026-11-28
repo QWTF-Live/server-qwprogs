@@ -2472,18 +2472,284 @@ static void RunPlayerPreThink(float paused, float world_time) {
         ent.velocity = '0 0 0';
 }
 
+// Other players, buildings, solid nail grenades.  The server's move is
+// blocked by each solid box its movement mask meets, and a CSQC trace meets
+// none of them: the engine's network clip hands it brush models alone.  So
+// the server lists those near us with the state it acknowledges our commands
+// in (Predict_MoveBlockers), and each box stands where that thing was when
+// our last acknowledged command ran.  Solid only for the move, so no other
+// trace in this VM meets one.
+static entity pb_box[MAX_BODIES];   // by place in the list
+static float pb_count;
+static float pb_t0;   // world time of the state the list came with
+static vector pb_us0;   // where we were then
+.vector pb_org, pb_vel;
+.float pb_air, pb_floor;   // falling, and the floor below where it was listed
+// A player's box is carried by the move itself: the player's last command
+// repeated from where it was listed (PB_Extend), each step a point of the
+// box's path.  Constant velocity carried a player who had let go at full
+// speed, and through a wall it was running at.
+const float PB_PATH = 32;
+.float pb_player, pb_tag;
+.vector pb_cmdang, pb_cmdmove;
+.float pb_cmdbut, pb_ms;
+.vector pb_path[PB_PATH];
+.float pb_npath;
+.vector pb_pvel;           // the path's newest point's velocity, ground and latch
+.float pb_pog, pb_ppmf;
+static entity pb_proxy;
+
+// The boxes from the latest state.  A box that moves near us changes what the
+// replay would have met, so the cache goes.
+static void PB_Sync() {
+    vector at = pm.ent.origin;
+    float n = pstate_server.num_bodies;
+    pb_t0 = pstate_server.server_time - pstate_server.pmove.cmd_clock_skew;
+    pb_us0 = pstate_server.pmove.origin;
+    for (float k = 0; k < MAX_BODIES; k++) {
+        entity b = pb_box[k];
+        if (!b) {
+            b = spawn();
+            b.classname = "pb_box";
+            b.solid = SOLID_NOT;
+            pb_box[k] = b;
+        }
+        if (k >= n) {
+            if (k < pb_count && vlen(b.pb_org - at) < PB_REACH)
+                cache_invalidated = TRUE;
+            continue;
+        }
+        float tag = pstate_server.body_tag[k];
+        float air = (tag & PB_AIR) != 0;
+        vector org = [pstate_server.body_x[k], pstate_server.body_y[k], pstate_server.body_z[k]];
+        vector vel = [pstate_server.body_vx[k], pstate_server.body_vy[k], pstate_server.body_vz[k]];
+        vector lo = '-16 -16 -24', hi = '16 16 32';
+        if ((tag & PB_HULL) == PB_FEIGN) {
+            hi = '16 16 -16';
+        } else if ((tag & PB_HULL) == PB_BOX) {
+            lo = [pstate_server.body_lx[k], pstate_server.body_ly[k], pstate_server.body_lz[k]];
+            hi = [pstate_server.body_hx[k], pstate_server.body_hy[k], pstate_server.body_hz[k]];
+        }
+        if (k < pb_count && b.pb_org == org && b.pb_vel == vel &&
+            b.mins == lo && b.maxs == hi && b.pb_air == air && b.pb_tag == tag &&
+            b.pb_cmdang_y == pstate_server.body_yaw[k] * (360 / 65536) &&
+            b.pb_cmdmove == [pstate_server.body_fm[k], pstate_server.body_sm[k], 0] &&
+            b.pb_ms == pstate_server.body_ms[k])
+            continue;
+        b.pb_air = air;
+        b.pb_tag = tag;
+        b.pb_player = (tag & PB_HULL) == PB_PLAYER;
+        b.pb_cmdang = [0, pstate_server.body_yaw[k] * (360 / 65536), 0];
+        b.pb_cmdmove = [pstate_server.body_fm[k], pstate_server.body_sm[k], 0];
+        b.pb_cmdbut = (tag & PB_JUMP) ? BUTTON_JUMP : 0;
+        b.pb_ms = pstate_server.body_ms[k];
+        b.pb_path[0] = org;
+        b.pb_npath = 0;
+        b.pb_pvel = vel;
+        b.pb_pog = !air;
+        b.pb_ppmf = (tag & PB_HELD) ? PMF_JUMP_HELD : 0;
+        if (air) {
+            tracebox(org, lo, hi, org - '0 0 512', MOVE_NOMONSTERS, b);
+            b.pb_floor = trace_endpos.z;
+        }
+        if ((k < pb_count && vlen(b.pb_org - at) < PB_REACH) || vlen(org - at) < PB_REACH)
+            cache_invalidated = TRUE;
+        b.pb_org = org;
+        b.pb_vel = vel;
+        setsize(b, lo, hi);
+        setorigin(b, org);
+    }
+    pb_count = n;
+}
+
+static float PB_Overlaps(entity b, entity ent) {
+    vector bl = b.origin + b.mins, bh = b.origin + b.maxs;
+    vector el = ent.origin + ent.mins, eh = ent.origin + ent.maxs;
+    return bl.x < eh.x && bh.x > el.x && bl.y < eh.y && bh.y > el.y &&
+           bl.z < eh.z && bh.z > el.z;
+}
+
+// A box carried from its listed place into us: the server's move stopped that
+// player at us (players block each other both ways), where it first met us,
+// and slid it on along us.  Taking it back to where it was listed instead
+// reopened the gap it had closed, and the replay walked on into it.  Stop it
+// at the face it met us through, judged by the travel of each relative to the
+// other since the listing (where both were clear), and keep its travel along
+// that face.
+static float PB_Axis(vector v, float i) {
+    if (i == 0)
+        return v.x;
+    return i == 1 ? v.y : v.z;
+}
+
+static void PB_StopAt(entity b, entity ent) {
+    vector r0 = b.pb_org - pb_us0, r1 = b.origin - ent.origin;
+    float best = -1, axis = -1, at = 0;
+    for (float i = 0; i < 3; i++) {
+        float lo0 = PB_Axis(r0 + b.mins, i), hi0 = PB_Axis(r0 + b.maxs, i);
+        float di = PB_Axis(r1 - r0, i);
+        float el = PB_Axis(ent.mins, i), eh = PB_Axis(ent.maxs, i);
+        float f = -1, to = 0;
+        if (hi0 <= el) {
+            f = di > 0 ? (el - hi0) / di : 2;
+            to = el - PB_Axis(b.maxs, i) - 0.03125;
+        } else if (lo0 >= eh) {
+            f = di < 0 ? (eh - lo0) / di : 2;
+            to = eh - PB_Axis(b.mins, i) + 0.03125;
+        }
+        if (f > best) {
+            best = f;
+            axis = i;
+            at = to;
+        }
+    }
+    if (best < 0)
+        return;   // listed in us after all: the caller skips it
+    if (axis == 0)
+        b.origin_x = ent.origin_x + at;
+    else if (axis == 1)
+        b.origin_y = ent.origin_y + at;
+    else
+        b.origin_z = ent.origin_z + at;
+}
+
+// The length the path steps by: the player's own commands, at least 10 ms so
+// the path reaches far enough; 13 for a player with no command listed.
+static float PB_StepMs(entity b) {
+    return b.pb_ms ? bound(10, b.pb_ms, 50) : 13;
+}
+
+// One more step of a player's path: its last command run by the move on a
+// stand-in, from the path's newest point.  The move sees the world and the
+// solid CSQC entities only: not the other boxes, which are not solid outside a
+// move, and not us -- the carry into us is PB_StopAt's.  Stepping it against
+// where the replay had us was tried: one replay's path is the next's, and the
+// worst errors in a crowd grew (17 -> 20-31u at 150 ms).
+static void PB_Extend(entity b) {
+    if (!pb_proxy) {
+        pb_proxy = spawn();
+        pb_proxy.classname = "pb_proxy";
+        pb_proxy.solid = SOLID_NOT;
+        pb_proxy.movetype = MOVETYPE_WALK;
+    }
+    entity e = pb_proxy;
+    setsize(e, b.mins, b.maxs);
+    e.origin = b.pb_path[b.pb_npath];
+    e.velocity = b.pb_pvel;
+    e.flags = b.pb_pog ? FL_ONGROUND : 0;
+    e.pmove_flags = b.pb_ppmf;
+    float held_solid = pm.ent.solid;
+    pm.ent.solid = SOLID_NOT;
+    float held_max = pmqc_vars.maxspeed, held_grav = pmqc_vars.entgravity;
+    // The server moves every class at the scout's (SetMaxSpeed: a class's own
+    // speed is its client's input clamp); ours can be anything from 1 up.
+    pmqc_vars.maxspeed = PC_SCOUT_MAXSPEED;
+    pmqc_vars.entgravity = 1;
+    PMQC_Begin(e, PMQC_NORMAL, 0);
+    PMQC_RunCommand(PB_StepMs(b), b.pb_cmdang, b.pb_cmdmove, b.pb_cmdbut);
+    PMQC_Finish(e);
+    pmqc_vars.maxspeed = held_max;
+    pmqc_vars.entgravity = held_grav;
+    pm.ent.solid = held_solid;
+    b.pb_npath++;
+    b.pb_path[b.pb_npath] = e.origin;
+    b.pb_pvel = e.velocity;
+    b.pb_pog = (e.flags & FL_ONGROUND) != 0;
+    b.pb_ppmf = e.pmove_flags;
+}
+
+// Where the box is dt after the listing.
+static vector PB_At(entity b, float dt) {
+    if (!b.pb_player) {
+        vector o = b.pb_org + b.pb_vel * dt;
+        if (b.pb_air)
+            o_z = max(b.pb_floor, o_z - 0.5 * pmqc_vars.gravity * dt * dt);
+        return o;
+    }
+    float step = PB_StepMs(b) * 0.001;
+    float i = floor(dt / step);
+    if (i >= PB_PATH - 1) {
+        while (b.pb_npath < PB_PATH - 1)
+            PB_Extend(b);
+        return b.pb_path[PB_PATH - 1] + b.pb_pvel * (dt - (PB_PATH - 1) * step);
+    }
+    while (b.pb_npath < i + 1)
+        PB_Extend(b);
+    vector p0 = b.pb_path[i], p1 = b.pb_path[i + 1];
+    return p0 + (p1 - p0) * ((dt - i * step) / step);
+}
+
+// Solid for one half: only those this half could reach, each where the
+// command's world time t has it -- the engine's prediction moves other players
+// forward too, and met a strafing player sooner than a box left where it was.
+// The places first, the boxes lit after: a path stepped with one already
+// solid would run into it.
+static entity pb_lit[MAX_BODIES];
+static float pb_nlit;
+static void PB_BeginMove(entity ent, float msec, float t) {
+    pb_nlit = 0;
+    float reach = 128 + vlen(ent.velocity) * msec * 0.002;
+    float dt = bound(0, t - pb_t0, 0.3);
+    float near[MAX_BODIES];
+    for (float i = 0; i < pb_count; i++) {
+        entity b = pb_box[i];
+        float size = vlen(b.maxs - b.mins) * 0.5;
+        if (vlen(b.pb_org - ent.origin) > reach + size + (vlen(b.pb_vel) + 400) * dt)
+            continue;   // cannot come near enough, whatever it does
+        b.origin = PB_At(b, dt);
+        near[i] = vlen(b.origin - ent.origin) <= reach + size;
+    }
+    for (float i = 0; i < pb_count; i++) {
+        if (!near[i])
+            continue;
+        entity b = pb_box[i];
+        // Never one we already stand in: the server cannot have had us there.
+        // Listed in us, the box is out of date, and solid it would hold the
+        // replay still.
+        if (PB_Overlaps(b, ent)) {
+            vector carried = b.origin;
+            b.origin = b.pb_org;
+            if (PB_Overlaps(b, ent))
+                continue;
+            b.origin = carried;
+            PB_StopAt(b, ent);
+            if (PB_Overlaps(b, ent))
+                b.origin = b.pb_org;
+        }
+        b.solid = SOLID_BBOX;
+        setorigin(b, b.origin);
+        pb_lit[pb_nlit++] = b;
+    }
+}
+
+static void PB_EndMove() {
+    for (float i = 0; i < pb_nlit; i++) {
+        entity b = pb_lit[i];
+        b.solid = SOLID_NOT;
+        setorigin(b, b.origin);
+    }
+    pb_nlit = 0;
+}
+
 // One half of a command (at most 50 ms), with the doors standing where this
 // command's time has them.  They stand in world coordinates while a ride
 // shifts the player into the pusher's snapshot frame; a door within reach of
-// a moving lift would be met the shift's worth off, which is left.
-static void RunPlayerPhysicsHalf(float msec, float door_t, vector ride_shift) {
+// a moving lift would be met the shift's worth off, which is left.  A corpse
+// (PM_DEAD: no acceleration, friction and gravity still) meets the doors and
+// the boxes as anyone does and touches nothing: door_trigger_touch and
+// trigger_push_touch reject the dead.
+static void RunPlayerPhysicsHalf(float msec, float door_t, vector ride_shift, float dead) {
     entity ent = pm.ent;
-    input_timelength = msec * 0.001;
     if (DoorPred_Active())
         DoorPred_BeginMove(ent, door_t);
-    PM_RunQCMove(ent, msec, FALSE);
-    if (DoorPred_Active()) {
+    PB_BeginMove(ent, msec, door_t);
+    PM_RunQCMove(ent, msec, dead);
+    PB_EndMove();
+    if (DoorPred_Active())
         DoorPred_EndMove();
+    if (dead)
+        return;
+    if (DoorPred_Active()) {
         ent.origin -= ride_shift;
         DoorPred_BrushTouches(ent);
         DoorPred_Touch(ent, door_t);
@@ -2493,18 +2759,19 @@ static void RunPlayerPhysicsHalf(float msec, float door_t, vector ride_shift) {
 
 // A command longer than 50 ms moves in the halves SV_RunCmd made of it, the
 // odd millisecond to the second; the doors are clipped per half, as each
-// half's move must see the velocity the last left.
-static void RunPlayerPhysicsStep(float msec, float door_t, vector ride_shift) {
+// half's move must see the velocity the last left.  `msec` is the command's
+// length rounded to whole milliseconds, as the server's hook rounds it.
+static void RunPlayerPhysicsStep(float msec, float door_t, vector ride_shift, float dead) {
     if (msec > 50) {
         float first = floor(msec / 2);
-        RunPlayerPhysicsStep(first, door_t, ride_shift);
-        RunPlayerPhysicsStep(msec - first, door_t, ride_shift);
+        RunPlayerPhysicsStep(first, door_t, ride_shift, dead);
+        RunPlayerPhysicsStep(msec - first, door_t, ride_shift, dead);
     } else {
-        RunPlayerPhysicsHalf(msec, door_t, ride_shift);
+        RunPlayerPhysicsHalf(msec, door_t, ride_shift, dead);
     }
 }
 
-static void RunPlayerPhysics(float command_step, vector ride_shift = '0 0 0') {
+static void RunPlayerPhysics(float command_step, vector ride_shift) {
     entity ent = pm.ent;
 
     PM_LimitVelocity();
@@ -2518,10 +2785,7 @@ static void RunPlayerPhysics(float command_step, vector ride_shift = '0 0 0') {
         (world_time < pstate_server.pmove.pausetime ||
          game_state.is_ceasefire || getstatf(STAT_PAUSED));
     RunPlayerPreThink(paused, world_time);
-    float held_step = input_timelength;
-    // The builtin's own rounding of the command length to whole milliseconds.
-    RunPlayerPhysicsStep(floor(held_step * 1000 + 0.5), world_time, ride_shift);
-    input_timelength = held_step;
+    RunPlayerPhysicsStep(floor(input_timelength * 1000 + 0.5), world_time, ride_shift, FALSE);
     // The move's own reading of the fluid, for the next PreThink.
     pm.waterlevel = ent.waterlevel;
     pm.watertype = ent.watertype;
@@ -2546,6 +2810,17 @@ static void PM_RecordViewBase() {
     PMD_ViewBase(pm.seq - 1, pm.ent.origin, pm.ent.velocity,
                  (pm.ent.flags & FL_ONGROUND) ? 1 : 0,
                  PM_GetWaterLevel(pm.ent.origin, &fluid), pm.riding);
+}
+
+// The doors' start of a command: the brush-touch set afresh, and their debug
+// lines about it once, the first time it is replayed whole.
+static void PM_DoorBeginCommand() {
+    dp_debug_seq = 0;
+    if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
+        dp_debug_seq = pm.seq;
+        dp_debug_last = pm.seq;
+    }
+    DoorPred_BeginCommand();
 }
 
 // NONE preserves velocity and categorises position without integrating it.
@@ -2577,15 +2852,8 @@ static void RunFrozenMovement(float endframe) {
         // triggers there.  The same halves and door poses as the living move.
         float held_movetype = ent.movetype;
         ent.movetype = MOVETYPE_NONE;
-        dp_debug_seq = 0;
-        if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
-            dp_debug_seq = pm.seq;
-            dp_debug_last = pm.seq;
-        }
-        DoorPred_BeginCommand();
-        float duration = input_timelength;
-        RunPlayerPhysicsStep(floor(duration * 1000 + 0.5), world_time, '0 0 0');
-        input_timelength = duration;   // the halves set it; the journal reads the command's
+        PM_DoorBeginCommand();
+        RunPlayerPhysicsStep(floor(input_timelength * 1000 + 0.5), world_time, '0 0 0', FALSE);
         ent.movetype = held_movetype;
         pm.waterlevel = ent.waterlevel;
         pm.watertype = ent.watertype;
@@ -2616,28 +2884,6 @@ static void RunFrozenMovement(float endframe) {
     input_servertime = held_servertime;
 }
 
-// A corpse's command in the halves SV_RunCmd made of it, the doors standing
-// where this command's time has them, as for the living.
-static void RunDeadPhysicsStep(float msec, float door_t) {
-    if (msec > 50) {
-        float first = floor(msec * 0.5);
-        RunDeadPhysicsStep(first, door_t);
-        RunDeadPhysicsStep(msec - first, door_t);
-        return;
-    }
-    entity ent = pm.ent;
-    input_timelength = msec * 0.001;
-    // PM_DEAD: no acceleration, friction and gravity still.  The engine
-    // builtin on the client had no such type; the move does.  The doors are
-    // solid to a corpse as to anyone; door_trigger_touch rejects the dead,
-    // so no field is touched for it.
-    if (DoorPred_Active())
-        DoorPred_BeginMove(ent, door_t);
-    PM_RunQCMove(ent, msec, TRUE);
-    if (DoorPred_Active())
-        DoorPred_EndMove();
-}
-
 static void RunDeadMovement(float endframe) {
     entity ent = pm.ent;
     float held_movetype = ent.movetype;
@@ -2657,7 +2903,7 @@ static void RunDeadMovement(float endframe) {
         if (!getinputstate(pm.seq))
             break;
         PM_RecordViewBase();
-        float step = PM_CommandStep(), duration = input_timelength;
+        float step = PM_CommandStep();
         vector moved_from = ent.origin;
         // A lethal crush is announced for the new death generation too.
         if (pm.seq != clientcommandframe)
@@ -2667,19 +2913,13 @@ static void RunDeadMovement(float endframe) {
         // input, as the server does for the dead player.
         input_buttons = 0;
         input_movevalues = '0 0 0';
-        dp_debug_seq = 0;
-        if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
-            dp_debug_seq = pm.seq;
-            dp_debug_last = pm.seq;
-        }
         float door_t = pm.interp_t + step - pm.clock_skew;
         // PlayerDeathThink, from PreThink once per command: a grounded corpse
         // past the dying animation slows.
         if (pstate_server.pmove.deadflag >= DEAD_DEAD && (ent.flags & FL_ONGROUND))
             Corpse_Slow(ent);
-        DoorPred_BeginCommand();
-        RunDeadPhysicsStep(floor(duration * 1000 + 0.5), door_t);
-        input_timelength = duration;
+        PM_DoorBeginCommand();
+        RunPlayerPhysicsStep(floor(input_timelength * 1000 + 0.5), door_t, '0 0 0', TRUE);
         if (pm.seq != clientcommandframe) {
             if (DoorPred_Active())
                 DoorPred_DebugShown(pm.seq, ent.origin);
@@ -2806,13 +3046,8 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
             pm.riding = FALSE;
         vector ride_at = pm_ride_msg.at;
         vector ride_shift = pm.riding ? ride_at - PM_RidePos(pm.interp_t) : '0 0 0';
-        dp_debug_seq = 0;
-        if (pm.seq > dp_debug_last && pm.seq != clientcommandframe) {
-            dp_debug_seq = pm.seq;
-            dp_debug_last = pm.seq;
-        }
         ent.origin += ride_shift;
-        DoorPred_BeginCommand();
+        PM_DoorBeginCommand();
         RunPlayerPhysics(step, ride_shift);
         if (pm.riding && (ent.flags & FL_ONGROUND) &&
             fabs(ent.origin_z - ride_at_z - pm.ride_hz) > 1)
@@ -3362,6 +3597,7 @@ static vector PM_LerpEye(vector fallback) {
 
 static void PM_UpdateLocalMovement() {
     entity ent = pm.ent;
+    PB_Sync();
 
     if (CVARF(fopm_lerpmove))
         PM_LerpSample();
@@ -3450,6 +3686,7 @@ void PM_SyncTo(float seq) {
     if (!game_state.is_alive)
         return;
 
+    PB_Sync();
     // Skip using the cache; bit of a hack to improve prediction quality.. some
     // issues with jumps sounds that it fixes to look into...  This isn't
     // supposed to matter.
@@ -3540,6 +3777,7 @@ void PM_ServerUpdate() {
     if (!pstate_server.pmove.enabled)
         return;
 
+    PB_Sync();
     PM_HandleRemovedNudges();
     if (have_active_nudges) {
         have_active_nudges = FALSE;

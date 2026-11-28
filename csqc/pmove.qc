@@ -2924,6 +2924,12 @@ static void RunDeadMovement(float endframe) {
     input_servertime = held_servertime;
 }
 
+// What the replay saw of the command still being built, for the exact-time eye
+// (fopm_lerpmove 1): its length as the engine has it so far, and as the replay
+// ran it.  And the length of each command completed, by sequence.
+static float pm_pend_seen, pm_pend_ms, pm_pend_len;
+static float pm_len_ms[64], pm_len_seq[64];
+
 // End state:
 //   pmsd.seq --> endframe + 1
 static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
@@ -3017,8 +3023,15 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
 
         // We have to apply this on the leading edge since INPUT_FRAME
         // modifications do not occur until the frame is finalized.
-        if (pm.seq == clientcommandframe)
+        if (pm.seq == clientcommandframe) {
             PM_InputFrame();
+            pm_pend_seen = TRUE;
+            pm_pend_len = input_timelength;
+            pm_pend_ms = floor(input_timelength * 1000 + 0.5);
+        } else {
+            pm_len_ms[pm.seq & 63] = floor(input_timelength * 1000 + 0.5);
+            pm_len_seq[pm.seq & 63] = pm.seq;
+        }
 
         vector pm_moved_from = ent.origin;
         if (pm.seq != clientcommandframe) {
@@ -3324,10 +3337,17 @@ DEFCVAR_FLOAT(v_deathtilt, 1);
 //
 // View only.  pm.ent.origin stays replayed through the pending frame so weapon
 // prediction, tracelines and spawn positions are unaffected.
-// On by default: measured ~10x lower roughness (0.1 -> 0.01) with catch-up
-// falling from 3-5 to 1.0, i.e. the stall-and-spike pairs disappear entirely.
-// Costs the eye a few ms of latency -- see "lerp lat" in fopm_smooth_status.
-// Set 0 for the old direct-replay view.
+// Measured ~10x lower roughness than the direct replay (0.1 -> 0.01) with
+// catch-up falling from 3-5 to 1.0, i.e. the stall-and-spike pairs disappear.
+// Costs the eye a command's latency -- see "lerp lat" in fopm_smooth_status.
+//
+// fopm_lerpmove 2 is this lerp.  1, the default -- and what a config saved
+// with the lerp switched on holds -- is the eye at the frame's own time
+// (PM_ExactEye): the direct replay with its two causes of stalls mended, no
+// lerp behind it.  At cl_netfps 77, roughness over steady frames 0.05 against
+// the lerp's 0.18-0.32 at 300 fps, 0.03-0.04 against 0.07-0.10 at 144, without
+// the 13-15 ms the lerp holds the eye back; stair step-ups rise at the step
+// smoothing's own 4u a frame under either.  0 is the direct replay.
 DEFCVAR_FLOAT(fopm_lerpmove, 1);
 
 
@@ -3591,13 +3611,50 @@ static vector PM_LerpEye(vector fallback) {
     return lm.o[from] + (lm.o[to] - lm.o[from]) * frac;
 }
 
+// The eye at the exact time of this frame (fopm_lerpmove 1), with no lerp
+// behind it.  Drawing the replay through the command still being built
+// directly stalls a frame and jumps the next at high frame rates -- why the
+// lerp (2) draws between completed commands, a command's latency behind --
+// for two reasons, both mended here:
+//   - the replay runs that command rounded to whole milliseconds, as the server
+//     will; the eye is carried on from its end along its velocity for the
+//     remainder.  Not scaled: early in a command the real length is several
+//     times the rounded one, and a step climbed in that first millisecond came
+//     out several steps high (stairs: 55-86u in a frame, 28-36u overshoot);
+//   - that length runs from when the last command was SENT, but the commands
+//     sent cover whole milliseconds with the remainder carried, so at each send
+//     the eye jumped by up to a frame's travel.  The engine's carry makes the
+//     sent lengths an exact timeline: the last command's end on it is never
+//     after its send (the carry is never negative), so a running minimum of
+//     send time against the sum of lengths finds it, let rise slowly so a
+//     drifting clock cannot leave it behind.
+static float ex_valid, ex_seq, ex_end;
+static vector PM_ExactEye(vector org, vector vel) {
+    float sent = cltime - pm_pend_len;   // when the last command went
+    float keep = ex_valid && clientcommandframe - ex_seq <= 32;
+    for (float s = ex_seq; keep && s < clientcommandframe; s++) {
+        if (pm_len_seq[s & 63] != s)
+            keep = FALSE;
+        else
+            ex_end += pm_len_ms[s & 63] * 0.001 + 0.00002;
+    }
+    ex_end = keep ? min(ex_end, sent) : sent;
+    ex_valid = TRUE;
+    ex_seq = clientcommandframe;
+    // At most a frame and the carry past what the engine counts, so a clock
+    // gone wrong costs a little lead, not a leap.
+    float tau = bound(pm_pend_len, cltime - ex_end, pm_pend_len + 0.01);
+    return org + vel * (tau - pm_pend_ms * 0.001);   // from what the replay ran
+}
+
 static void PM_UpdateLocalMovement() {
     entity ent = pm.ent;
     PB_Sync();
 
-    if (CVARF(fopm_lerpmove))
+    if (CVARF(fopm_lerpmove) == 2)
         PM_LerpSample();
 
+    pm_pend_seen = FALSE;
     if (game_state.is_ceasefire || clientcommandframe > pstate_server.seq + 63) {
         PM_ActivatePMS(&pm_s);
     } else {
@@ -3611,8 +3668,12 @@ static void PM_UpdateLocalMovement() {
 
     vector org = pm.ent.origin;
     dp_view_time = pm.interp_t - pm.clock_skew;  // the eye below may lerp it back
-    if (CVARF(fopm_lerpmove))
+    if (CVARF(fopm_lerpmove) == 2) {
         org = PM_LerpEye(org);
+    } else if (CVARF(fopm_lerpmove)) {
+        if (pm_pend_seen)   // not dead, frozen or ceasefire: the replay itself
+            org = PM_ExactEye(org, pm.ent.velocity);
+    }
 
     // Smooth stair stepping.  Modelled on Quake's V_CalcRefdef: step_oldz lags
     // the true z, ramping up at STEP_RAMP units/sec and never trailing by more
@@ -4035,7 +4096,7 @@ void PM_SmoothProbe(vector eye) {
     // Only meaningful while the servo is actually running -- lm.lat is not
     // cleared when the cvar is turned off, so reading it unconditionally
     // reports a stale value from the last time lerpmove was enabled.
-    float lat = CVARF(fopm_lerpmove) ? lm.lat : 0;
+    float lat = CVARF(fopm_lerpmove) == 2 ? lm.lat : 0;
     sm.sum_lat += lat;
     sm.peak_lat = max(sm.peak_lat, lat);
 
@@ -4117,7 +4178,7 @@ void PM_SmoothStatus() {
     // What the servo costs: the eye is held this far behind the newest sample.
     // Should settle just above the worst inter-frame gap and stay there; if it
     // pumps, the servo is hunting rather than converging.
-    printf("  lerp lat    %0.2fms avg, %0.2fms peak  (fopm_lerpmove)\n",
+    printf("  lerp lat    %0.2fms avg, %0.2fms peak  (fopm_lerpmove 2)\n",
            sm.sum_lat / sm.n * 1000, sm.peak_lat * 1000);
 
     PM_SmoothReset();

@@ -210,9 +210,11 @@ void (float issilent, float force) FO_Spy_Feign = {
             KillSound(self, self.attacked_by);
         }
 
-        // set movement speed to 0 if currently in the air to disable manipulation of trajectory
+        // set movement speed to almost nothing if currently in the air to
+        // disable manipulation of trajectory: 0 is sv_maxspeed to the
+        // movement hook's path, where SV_RunCmd took it literally
         if (!(self.flags & FL_ONGROUND))
-            self.maxspeed = 0;
+            self.maxspeed = 1;
     }
 
     // drop flag if spy is carrying it

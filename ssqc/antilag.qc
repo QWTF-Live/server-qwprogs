@@ -258,8 +258,19 @@ void Forward_Projectile(int fpp_type, entity proj) {
     float ft = Phys_Init(proj, stime, static_dt, phys_flags);
     proj.s_origin = proj.origin;
 
+    // Where an impact stops being the fire command's own (AntilagKnock): it
+    // pushes on that command, and any later one a command or two after.  At
+    // least a server frame past the start, so a point-blank rocket or
+    // incendiary lifts its shooter on the command that fired it -- with the
+    // start at real time (no credit, or the clamp above) the catch-up was
+    // empty and every such jump came two commands late.  Beyond that, the
+    // command clock rather than real time while the clock trails it: the
+    // client holds the clock exactly and real time only as an estimate, and an
+    // impact between the two was pushed on different commands either side.
+    proj.phys_forward_end = max(min(clock, now), stime + SERVER_FRAME_DT);
+    // The catch-up itself runs to real time, and through that end.
     if (!proj.voided)
-        ft += Phys_Advance(proj, RealTime(), phys_flags);
+        ft += Phys_Advance(proj, max(now, proj.phys_forward_end), phys_flags);
 
     proj.antilag_ms = ft * 1000;
 

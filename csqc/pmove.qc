@@ -1600,6 +1600,25 @@ static PM_Nudge* PM_AddNudgeExplosion(float nat, float seq, float itime, entity 
     return n;
 }
 
+// Our own copy reaching a blast the server's copy of the same shot has
+// already claimed.  PM_SupersedePredictedNudge retires ours when the server's
+// copy forecasts second, which is the usual order; on a LAN the server's copy
+// can arrive within the fire frame, anchored at the end of a catch-up that
+// runs a server frame past the start (Forward_Projectile), and reach an
+// impact just after that end before our copy does -- and both would push.
+static float PM_ServerCopyClaimed(entity ours) {
+    if (ours.entnum || !ours.fire_seq)
+        return FALSE;
+    for (float i = 0; i < nudges.length; i++) {
+        PM_Nudge* n = &nudges[i];
+        if (n->nat != NA_NONE && n->type == NT_BLAST && n->src_no &&
+            n->src_fseq == ours.fire_seq && n->src_fpp == ours.fpp.index &&
+            !nudge_expired(n))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 // The server's copy of a predicted projectile has arrived with an explicit
 // push time: it supersedes whatever the predicted copy scheduled.  Kill that
 // outright rather than letting removal expire it at the current frame, so
@@ -1982,6 +2001,9 @@ void PM_AddSimExplosion(float itime, entity ent) {
     // Its held blast or immediate impulse supplies the authority; do not
     // forecast a new impact from the visually pulled-back endpoint.
     if (ent.forward_knock == -1 && ent.owner == pengine.player_ent)
+        return;
+
+    if (PM_ServerCopyClaimed(ent))
         return;
 
     // The server's copy of a projectile we predicted ourselves: retire the

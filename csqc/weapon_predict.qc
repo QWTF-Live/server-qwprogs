@@ -2094,8 +2094,12 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
       proj.phys_door_fire_time = proj.fire_cmd_time - pstate_pred.pmove.cmd_clock_skew;
   // Separate from the door clock: even an unstamped flight needs to know
   // whether an impact belongs to its initial forward or later physics.
+  // The server ends it at the fire command's clock or real time, whichever is
+  // earlier, and at least a server frame past the start (Forward_Projectile);
+  // the clock is exact here and real time is the door estimate.
   if (proj.phys_door_fire_time)
-      proj.phys_forward_end = proj.phys_door_fire_time;
+      proj.phys_forward_end = max(min(proj.fire_cmd_time, proj.phys_door_fire_time),
+                                  proj.starttime + SERVER_FRAME_DT);
   else
       proj.phys_forward_end = proj.starttime +
           (RewindFlagEnabled(REWIND_PROJ_FIRE) ? push_t.dynamic_ms / 1000 : 0);

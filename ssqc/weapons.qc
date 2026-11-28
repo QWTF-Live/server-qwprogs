@@ -1497,8 +1497,9 @@ float AntilagKnock(entity e, float dmg) {
         e.forward_knock = e.fire_cmd_time;   // on the fire command itself
     // A later physics impact is discovered after this frame's commands.
     // Leave the next command room to consume it without catch-up travel.
-    // Initial forwarding has no first_phys_time yet and keeps the fire rule.
-    if (e.first_phys_time)
+    // Initial forwarding has no first_phys_time yet and keeps the fire rule,
+    // up to the end the client also holds (Forward_Projectile).
+    if (e.first_phys_time || (e.phys_forward_end && impact_at > e.phys_forward_end))
         e.forward_knock = e.fire_cmd_time + ttime + max(KNOCK_LEAD, e.self_knock_lead);
     knock_e.forward_knock = e.forward_knock;
     e.knock_org = e.origin;   // before the visual pullback below

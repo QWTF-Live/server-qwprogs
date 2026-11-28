@@ -576,9 +576,13 @@ void PM_ParseRide() {
 
 // Where player physics has the pusher we are riding, if we know: the newest
 // snapshot's position for it, which is what every replay collides with.
+// Against the state the ride came from, not pstate_server.seq: the error pass
+// winds that back for its prior replay, which then lost the ride and fed a
+// false error into the view on every update aboard a moving lift.
+static float pm_ride_seq;
 static float PM_RideFrameKnown() {
     return pm.ride_ent && pm_ride_msg.ent == pm.ride_ent &&
-           pm_ride_msg.seq == pstate_server.seq;
+           pm_ride_msg.seq == pm_ride_seq;
 }
 
 // The real pusher at command-clock time t, from the acknowledged command on:
@@ -777,6 +781,7 @@ static float rj_trace_until_seq;   // RJ_TRACE: report server updates/errors unt
 // The acknowledged state's ride: its origin less the offset is the pusher's
 // origin then, and its command clock is the anchor.
 static void PM_RideFromServer() {
+    pm_ride_seq = pstate_server.seq;
     pm.ride_ent = pstate_server.pmove.ride_ent;
     pm.riding = pm.ride_ent != 0;
     pm.ride_o = pstate_server.pmove.origin - pstate_server.pmove.ride_h;

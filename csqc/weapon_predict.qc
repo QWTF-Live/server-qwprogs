@@ -546,6 +546,10 @@ float IsEffectFrameMulti() {
 }
 
 void Attack_Finished(float attack_time) {
+    // The server's (ssqc/weapons.qc) doubles every cooldown while
+    // tranquilised; tfstate is predicted, so this can too.
+    if (pstate_pred.tfstate & TFSTATE_TRANQUILISED)
+        attack_time *= 2;
     pstate_pred.attack_finished = pstate_pred.server_time + attack_time;
 }
 ////////////////////////////////////////////////////////////////////////////////

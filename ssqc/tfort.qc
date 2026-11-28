@@ -632,7 +632,7 @@ static stg_table_entry* FO_GrenStg(int gren_type) {
 // Costs nothing when a command does claim it, because then the grenade is gone
 // before the think runs.  When none does the holder has stopped sending
 // commands, and the blast is late by this instead of by a frame.
-static float GrenBlastGrace(entity owner) {
+float GrenBlastGrace(entity owner) {
     return SERVER_FRAME_DT + bound(SERVER_FRAME_DT, owner.cmd_len, 0.034);
 }
 
@@ -1100,7 +1100,8 @@ void PlayerGren_Blast() {
         }
 
         if (g.blast_cmd_due && g.fpp.expires_at &&
-            g.think == FO_T_GrenExplode && time >= g.blast_cmd_due) {
+            (g.think == FO_T_GrenExplode || g.think == GL_FuseExplode) &&
+            time >= g.blast_cmd_due) {
             found = g;
             break;
         }

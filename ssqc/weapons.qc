@@ -1787,6 +1787,19 @@ void () GrenadeExplode = {
     dremove(self);
 };
 
+// The grenade launcher's fuse.  Through the shared grenade blast, so the firer's
+// command can claim it on its due as it does a thrown grenade's
+// (PlayerGren_Blast), and the client predicts the push from the same fuse.  A
+// disconnected owner's still does no damage, as GrenadeExplode has it.
+void () GL_FuseExplode = {
+    if (self.owner.has_disconnected == 1) {
+        RenderExplosion(self.origin);
+        dremove(self);
+        return;
+    }
+    FO_T_GrenExplode();
+};
+
 void () GrenadeTouch = {
     if (other == self.owner)
         return;
@@ -1828,6 +1841,7 @@ void () ExplodeOldestPipebomb = {
     }
 };
 
+float GrenBlastGrace(entity owner);   // tfort.qc
 void W_FireGrenade(vector org, vector v_ang) {
     Pred_Sound(SND_GREN);
     KickPlayer(-2, self);
@@ -1841,8 +1855,24 @@ void W_FireGrenade(vector org, vector v_ang) {
         proj.weapon = 5;
         proj.classname = "grenade";
         proj.touch = GrenadeTouch;
-        proj.nextthink = time + 2.5;
         proj.fpp.gren_type = GREN_RED;
+        // The fuse, as a thrown hand grenade has it (FO_SpawnThrownGrenade).
+        // Without an expiry the client had no blast to predict and every push
+        // of the firer's own grenade came back as a correction.  The think
+        // compares world time against it, so it is a world instant (the same
+        // number the think always used); the same instant on the firer's chain
+        // is the due the command that reaches it claims the blast on, and the
+        // think waits a grace past the fuse for that command.  Fired outside a
+        // command there is no chain, and it goes off on the fuse as before.
+        proj.fpp.expires_at = time + 2.5;
+        proj.think = GL_FuseExplode;
+        proj.nextthink = proj.fpp.expires_at;
+        if (cmd_real_time && self.classname == "player") {
+            proj.blast_cmd_due = proj.fpp.expires_at + (time - RealTime());
+            proj.gren_next = self.held_gren;
+            self.held_gren = proj;
+            proj.nextthink += GrenBlastGrace(self);
+        }
     } else {
         self.pipecooldown = time + tf_config.pipe_cooldown;
         ExplodeOldestPipebomb();
@@ -1852,6 +1882,7 @@ void W_FireGrenade(vector org, vector v_ang) {
         proj.weapon = 11;
         proj.team_no = self.team_no;
         proj.fpp.gren_type = GREN_PIPE;
+        proj.think = GrenadeExplode;
     }
     makevectors(v_ang);
     if (self.v_angle_x) {
@@ -1863,7 +1894,6 @@ void W_FireGrenade(vector org, vector v_ang) {
         proj.velocity_z = 200;
     }
     proj.angles = vectoangles(proj.velocity);
-    proj.think = GrenadeExplode;
     setorigin(proj, org);
 
     FOProj_Finalize(proj);

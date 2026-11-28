@@ -250,6 +250,10 @@ float FO_GrenGetExp(int gren_type, __out FO_GrenExp exp) {
             exp.dmg = 100;
             exp.deathmsg = DMSG_GREN_MIRV;
             break;
+        case GREN_RED:   // the grenade launcher's, on its fuse (GrenadeExplode)
+            exp.dmg = 120;
+            exp.deathmsg = DMSG_GRENADEL;
+            break;
         default:
             return FALSE;
     }

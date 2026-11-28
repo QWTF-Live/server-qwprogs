@@ -1554,6 +1554,12 @@ float WP_ReloadSlot(Slot slot) {
     if (IsEffectFrame())
         csqc_print(strcat("Reloading ", FO_GetWeapName(wi->weapon), "...\n"));
 
+    // FO_ReloadSlot sets the cooldown here too.  Without it a reload shorter
+    // than both the round trip and the attack time -- one shotgun shell, two
+    // for the super shotgun, a cannon shell -- ended with the client firing a
+    // shot the server's cooldown still refused.
+    Attack_Finished(wi->attack_time);
+
     pstate_pred.tfstate |= TFSTATE_RELOADING;
     float amt = min(*WP_ClipFired(slot), WP_GetAmmo(wi->ammo_type));
     (*WP_ClipFired(slot)) -= amt;

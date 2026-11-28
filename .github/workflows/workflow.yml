@@ -24,8 +24,6 @@ jobs:
         chmod 0755 "$compiler_dir/fteqcc64"
         printf '%s\n' "$compiler_dir" >> "$GITHUB_PATH"
     - name: Compile
-      env:
-        LOGIN_SALT: ${{ secrets.LOGIN_SALT }}
       run: |
         fteqcc64 --version
         make

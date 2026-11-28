@@ -820,7 +820,6 @@ float captainmode;
 float login_required;
 .float credential_stored;
 float login_allow_nonce;
-string login_salt;
 
 //Logging fields
 float gametime;

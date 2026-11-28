@@ -1,3 +1,31 @@
+// The shared host secret: localinfo tfl_secret, which deploys set from
+// TFL_SECRET, the value the updater and the web app use.  It authenticates
+// posts to tfl_endpoint and keys login tokens (login.qc).  Read once per map.
+string TFL_Secret() {
+    static string secret;
+    if (!secret)
+        secret = strzone(CF_GetSettingRaw("tfl_secret", "tfl_secret", "qwtfl!ve"));
+    return secret;
+}
+
+// The Content-Type for posts to tfl_endpoint, carrying the secret as an
+// X-TFL-Secret line.  uri_post has no header argument, but the engine writes
+// its mime type into the request as "Content-Type: %s\r\n" from a 64-byte
+// field, so it carries one more line.  A post with no mime type is a GET.
+static string TFL_PostType() {
+    static string post_type;
+    if (post_type)
+        return post_type;
+    string secret = TFL_Secret();
+    string t = strcat("application/json\r\nX-TFL-Secret: ", secret);
+    if (strlen(t) > 63 || strstrofs(secret, "\n") >= 0 || strstrofs(secret, "\r") >= 0) {
+        print("tfl_secret is unusable (over 31 characters or a line break): posts go without it\n");
+        t = "application/json";
+    }
+    post_type = strzone(t);
+    return post_type;
+}
+
 static string GetEndpoint(string type) {
     return strcat(tfl_endpoint, "/api/", type);
 }
@@ -465,7 +493,7 @@ void ReportMatchResult(int report_type) {
 
     string req = JSON_Wrap(fvs.length, fvs);
     dprint("Reporting to qwtf-live: ", req, "\n");
-    uri_post(GetEndpoint("report"), TFL_RESULT, "application/json", req);
+    uri_post(GetEndpoint("report"), TFL_RESULT, TFL_PostType(), req);
 }
 
 void WEB_MigrateLoginRequest(entity player) {
@@ -476,7 +504,7 @@ void WEB_MigrateLoginRequest(entity player) {
     };
 
     string req = JSON_Wrap(fvs.length, fvs);
-    uri_post(GetEndpoint("login"), LOGIN_REQUEST, "application/json", req);
+    uri_post(GetEndpoint("login"), LOGIN_REQUEST, TFL_PostType(), req);
 }
 
 // Asked once per login.  The reply is two numbers as plain text; rcon.qc says
@@ -488,7 +516,7 @@ void WEB_AdminLevelRequest(entity player) {
     };
 
     string req = JSON_Wrap(fvs.length, fvs);
-    uri_post(GetEndpoint("admin"), ADMIN_REQUEST, "application/json", req);
+    uri_post(GetEndpoint("admin"), ADMIN_REQUEST, TFL_PostType(), req);
 }
 
 void WEB_CheckLoginRequest(entity player, string token) {
@@ -498,7 +526,7 @@ void WEB_CheckLoginRequest(entity player, string token) {
     };
 
     string req = JSON_Wrap(fvs.length, fvs);
-    uri_post(GetEndpoint("login"), LOGIN_REQUEST, "application/json", req);
+    uri_post(GetEndpoint("login"), LOGIN_REQUEST, TFL_PostType(), req);
 }
 
 enumflags {
@@ -515,6 +543,8 @@ void(float reqid, float responsecode, string resourcebody, int resourcebytes) UR
 
     switch(reqid) {
         case TFL_RESULT:
+            if (responsecode)
+                print(sprintf("tfl: match report refused (%d), check tfl_secret\n", responsecode));
             break;
 
         case LOGIN_REQUEST:

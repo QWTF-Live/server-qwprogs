@@ -34,8 +34,9 @@ static void TFL_StartTryMigrate(string fo_login, string fo_token) {
     TFL_SendLogin();
 }
 
+// The web app mints the same digest (Player#login_token) with the same secret.
 static string MakeLoginCookie(string username, string id, string foid) {
-    string dig = digest_hex("SHA1", LOGIN_SALT, username, id, foid);
+    string dig = digest_hex("SHA1", TFL_Secret(), username, id, foid);
     return substring(dig, 0, 10);
 }
 

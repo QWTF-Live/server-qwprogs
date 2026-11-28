@@ -42,6 +42,7 @@ New commands
 
 * Added in csqc hitaudio and hittext for testing `localinfo zutmode 1` on server to enable.
 
+* `localinfo tfl_secret <secret>` the shared host secret (`TFL_SECRET` in the deploy). Sent as `X-TFL-Secret` with every post to `tfl_endpoint`, and the key for login tokens, which the web app mints with the same value. Replaces the `LOGIN_SALT` build parameter; at most 31 characters
 * `localinfo cmd_time 1` run weapon timing on the client's per-command clock (default on; needs the fteqw fork)
 * `localinfo ghost_lockout_snapshots 1` commands generated against the last N snapshots before a death are not replayed for the dead player
 * rcon without the correct `rcon_password` is ruled on per command against the level of the player sending it: `map` needs 1, `quit` 2, anything else 3, and `quit` needs 3 while a pug or quad is on. The level comes from the site -- games played, or an override set from the bot with `set <user> admin <n>`. Level 1 or better is also what makes you an in-game admin for the menus, votes and kicks; that flag grants no rcon of its own. Levels are cached in `data/admin_levels.txt` and survive a map change; an admin is told what they have on login and has `rcon_password` set for them, so nobody needs a password of their own and `rcon_password` can change without telling them. With the correct password rcon is unchanged (needs the fteqw fork)

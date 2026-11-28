@@ -623,6 +623,7 @@ float self_pyro_swapped() { return cs_setting_cfpi; }
 float dimension_default = 255; // preserve Native spawn default and publish it
 .float trace_default;
 .float pred_forcebit;
+.float pred_resend1, pred_resend2;   // the groups the last two updates changed
 .float pred_clock_fix_until;
 .float predict_flags;
 .float pred_pmstate_id, pred_pmstate_ack, pred_pmstate_from_seq;
@@ -739,6 +740,17 @@ static float Prediction_ChangedMask(entity player, entity src) {
         mask |= FOWP_CLOCKFIX;
     else
         player.pred_clock_fix_until = 0;
+
+    // A change rides the next two updates as well.  The mask is "changed since
+    // the last state sent" and the send is unreliable, so one lost update left
+    // its fields stale until the rotation below came round to them, about a
+    // quarter of a second: after a respawn that was attack_finished, the clip
+    // and the weapon seed, and the client fired a shot the server refused.
+    // The movement and filter blocks have their own delivery.
+    float changed = mask & ~(FOWP_PMOVE | FOWP_FILTER_ENTS);
+    mask |= player.pred_resend1 | player.pred_resend2;
+    player.pred_resend2 = player.pred_resend1;
+    player.pred_resend1 = changed;
 
     // Rotate through forced update fields.
     player.pred_forcebit <<= 1;

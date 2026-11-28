@@ -586,10 +586,10 @@ void () T_IncendiaryTouch = {
     dremove_sent(self);
 };
 
+// The caller (W_Attack) has checked for and taken the shot's three rockets:
+// no ammo test here, or a shot with three to five left spends them and fires
+// nothing while the client, which needs three as the caller does, shows it go.
 void W_FireIncendiaryCannon(vector org, vector v_ang) {
-    if (self.ammo_rockets < 3) {
-        return;
-    }
     KickPlayer(-3, self);
     entity proj = FOProj_Create(FPP_INCENDIARY);
     proj.owner = self;

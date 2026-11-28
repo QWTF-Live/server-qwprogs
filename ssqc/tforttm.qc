@@ -273,6 +273,13 @@ float (entity pe, float tno, float skipclasscheck) TeamFortress_TeamSet_Options 
     if ((intermission_running != 0) || (intermission_exittime > time))
         return (0);
 
+    // The racer is always blue; anyone joining while someone races is queued.
+    if (race_mode && tno >= 1 && tno <= 4) {
+        if (!Race_TeamJoin(pe))
+            return (0);
+        tno = 1;
+    }
+
     // Deliberately no longer forcing the roster team here.  The roster decides
     // where you land when you first connect (TFL_AutoTeam, off the back of
     // login); after that, switching sides is yours to do.  What the lock still

@@ -110,7 +110,9 @@ static void PMQC_EachHalf(float msec, void(float msec) half) {
 // the engine's client prediction (what a player without pmove runs) halves.
 static void PMQC_EngineHalf(float msec) {
     input_timelength = msec * 0.001;
+    Race_HalfBegin();
     runstandardplayerphysics(self);
+    Race_HalfEnd(msec);
     // SV_RunCmd's path did this after each half and the builtin does not:
     // with auto-bunny the QC is told the button was released, so the next
     // jump sounds and counts.
@@ -198,8 +200,10 @@ static void PMQC_Touch(entity pl) {
 static void PMQC_QCHalf(float msec) {
     PMQC_PlayerVars(self);
     PMQC_Begin(self, PMQC_TypeFor(self, self.health <= 0), self.teleport_time);
+    Race_HalfBegin();
     PMQC_RunCommand(msec, input_angles, input_movevalues, input_buttons);
     PMQC_Finish(self);
+    Race_HalfEnd(msec);
     self.teleport_time = pmqc.waterjumptime;
     PMQC_Touch(self);
 }
@@ -295,15 +299,22 @@ void PMQC_MoveCommand() {
 
 void DoorNet_ConsumeRetirements();
 void DoorNet_RecordCollisions();
+void Race_CommandMoveStart();
+void Race_CommandEnd();
 void SV_RunClientCommand() {
     // After PreThink: even a brush removed there is absent from this move.
     DoorNet_ConsumeRetirements();
     DoorNet_RecordCollisions();
     float raw_pitch = self.v_angle_x;
+    Race_CommandMoveStart();
     PMQC_MoveCommand();
     float clamped = self.v_angle_x;
     if (!self.is_spectator && self.classname == "player")
         PlayerPostThinkCommand();
+    // After the weapon frame too, so what the command fires is resolved with
+    // the command (share/race.qc); before the raw pitch goes back, so the
+    // trace holds the pitch the move used.
+    Race_CommandEnd();
     // The engine sends a reliable angle change for any difference between
     // v_angle now and as the command set it; SV_RunCmd clamped after making
     // that test.  Clamped here, every over-limit command (concussion's input

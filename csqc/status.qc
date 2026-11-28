@@ -279,6 +279,9 @@ void(PanelID panelid, string text) drawAmmoTextPanel = {
 void(PanelID panelid, string text) drawClockPanel = {
     if(!CVARF(tf_fte_hud))
         return;
+    // Race mode has its own clock (HUDP_RACETIMER).
+    if (Race_Active() && !fo_hud_editor)
+        return;
 
     drawBigNumberPanel(HUDP_GAMECLOCK, text, 0);
 };
@@ -388,6 +391,59 @@ void(PanelID panelid, string text) drawTextPanel = {
         }
     }
 }
+
+// The race clock (race mode only): the run clock large and centred, a status
+// line under it, then the +/- against gold with a bar from the centre, green
+// to the left when ahead, red to the right when behind, full at 2 s.  Drawn
+// every frame (Hud_Draw), not in the HUD's incremental rotation.
+void(PanelID panelid, string text) drawRaceClock = {
+    FO_Hud_Panel* panel = getHudPanel(panelid);
+    vector position = getPanelPosition(panel);
+    vector size = getPanelFillSize(panel);
+    float ts = panel.TextScale ? panel.TextScale : panel.Scale;
+    vector big = MENU_TEXT_MEDIUM * 2 * ts;
+    vector small = MENU_TEXT_SMALL * 1.5 * ts;
+    float gap = 2 * ts;
+
+    if (!fo_hud_editor && (showingscores || !panel.Display || !Race_Active()))
+        return;
+    string main_s = Race_ClockMain();
+    string sub_s = Race_ClockSub();
+    if (fo_hud_editor) {
+        hud_panel(panelid, position, size, 0.3, panel.Display);
+        if (main_s == "")
+            main_s = "0:00.000";
+        if (sub_s == "")
+            sub_s = panel.Name;
+    }
+
+    float y = position.y;
+    if (main_s != "") {
+        HRC_drawstring([position.x + (size.x - stringwidth(main_s, 1, big)) / 2, y], main_s, big,
+                       Race_ClockColour(), 1, 0);
+    }
+    y += big.y + gap;
+    HRC_drawstring([position.x + (size.x - stringwidth(sub_s, 1, small)) / 2, y], sub_s, small,
+                   MENU_TEXT_2, 1, 0);
+    y += small.y + gap;
+
+    if (!race_cl_delta_shown)
+        return;
+    float a = min((time - race_cl_delta_at) / 0.25, 1);
+    float ahead = (race_cl_delta_ms < 0);
+    vector col = ahead ? '0.3 0.85 0.4' : '0.95 0.3 0.3';
+    string d = Race_FormatDelta(race_cl_delta_ms);
+    HRC_drawstring([position.x + (size.x - stringwidth(d, 1, small)) / 2, y], d, small, col, a, 0);
+    y += small.y + gap;
+    float half = size.x / 2;
+    float w = max(min(fabs(race_cl_delta_ms) / 2000, 1) * half, 1);
+    float bh = 3 * ts;
+    HRC_drawfill([position.x, y], [size.x, bh], '0 0 0', 0.35 * a, 0);
+    if (ahead)
+        HRC_drawfill([position.x + half - w, y], [w, bh], col, 0.9 * a, 0);
+    else
+        HRC_drawfill([position.x + half, y], [w, bh], col, 0.9 * a, 0);
+};
 
 void(PanelID panelid, string text) drawMOTDPanel = {
     FO_Hud_Panel* panel = getHudPanel(panelid);
@@ -1224,6 +1280,11 @@ var FO_Hud_Panel Hud_Panels[] = {
     {HUDP_SPEEDBAR, "speedbar", "Speed Bar",           '4 30',    '150 10',  1,1.4,0,0,0, drawSpeedBar, {return "";}, 0, 4},
     {HUDP_PING, "ping", "Ping",           '4 15',    '120 12',  1,1.4,0,0,0, drawTextPanel, getPingPanelText, 0, HUD_SNAP_TOP_RIGHT},
     {HUDP_DISPCAM, "dispcam", "DispCam",    '10 50',   '150 84', 1,   0,1,0,1, drawSimplePanel, {return "";}, 1},
+    {HUDP_RACETIMER, "racetimer", "Race Clock", '0 28',  '220 64', 1,1,1,0,0, drawRaceClock, {return "";}, 0, HUD_SNAP_TOP_CENTER},
+    {HUDP_RACE_SPLITS, "racesplits", "Race Splits", '-8 -40', '300 140', 1,1,1,0,0, drawRaceSplits, {return "";}, 0, HUD_SNAP_VCENTER_RIGHT},
+    {HUDP_RACE_BOARD, "raceboard", "Race Board", '0 -20', '260 150', 1,1,1,0,0, drawRaceBoard, {return "";}, 0, HUD_SNAP_VCENTER_CENTER},
+    {HUDP_RACE_CARD, "racecard", "Race Card", '0 40', '240 160', 1,1,1,0,0, drawRaceCard, {return "";}, 0, HUD_SNAP_VCENTER_CENTER},
+    {HUDP_RACE_PODIUM, "racepodium", "Race PB and Podium", '0 28', '120 86', 1,1,1,0,0, drawRacePodium, {return "";}, 0, HUD_SNAP_TOP_LEFT},
     {HUDP_OPTIONS, "hudoptions", FO_HUD_OPTIONS_NAME,    '10 10',   '150 182',1,   0,1,0,1, doNothing, {return "";}, 1},
 };
 

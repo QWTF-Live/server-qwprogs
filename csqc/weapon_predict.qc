@@ -1420,6 +1420,10 @@ static float WP_MenuImpulse(float impulse) {
 void WP_Impulse() {
     float local_impulse;
 
+    // As ImpulseAllowed: nothing acts during a race's countdown hold.
+    if (pstate_pred.race_phase == RACE_HOLD && Race_ActionImpulse(pstate_pred.impulse))
+        pstate_pred.impulse = 0;
+
     WP_HandleGrenadeInputs();
     WP_HandleHeavyInputs();
 
@@ -2974,6 +2978,20 @@ static void WP_UpdatePredict() {
             pframe == pstate_server.pmove.cmd_clock_fix_seq)
             clock_fix = pstate_server.pmove.cmd_clock_fix;
         pstate_pred.server_time = Predict_CommandClockEnd(pstate_pred.server_time, chain_len, clock_fix);
+        // Race (share/race.qc): the same boundary decision the server makes
+        // in PreThink, on the same chain, before this command's weapon frame.
+        float race_before = pstate_pred.race_phase;
+        float race_msec = Race_CommandMsec();
+        if (race_before == RACE_HOLD || race_before == RACE_ARMED) {
+            float race_after = Race_PhaseAt(race_before, pstate_pred.race_armed_at,
+                                            pstate_pred.server_time);
+            float race_adv = Race_AdvanceFlags(race_before, race_after);
+            if (race_adv & RACE_ADV_ARMED)
+                pstate_pred.tfstate &= ~TFSTATE_NO_WEAPON;
+            if (race_adv & RACE_ADV_RELEASED)
+                pstate_pred.race_ms = 0;
+            pstate_pred.race_phase = race_after;
+        }
         pstate_pred.pmove.cmd_clock_skew += clock_fix;
         pstate_pred.pmove.cmd_servertime += chain_len;
         if (pstate_server.pmove.cmd_stamp_fix_seq &&
@@ -3007,6 +3025,8 @@ static void WP_UpdatePredict() {
         WP_Frame();
         input_angles = held_angles;
         v_forward = held_forward; v_right = held_right; v_up = held_up;
+        if (pstate_pred.race_phase == RACE_RUNNING)
+            pstate_pred.race_ms += race_msec;
     }
 
     RenderPipeLockout(FALSE);

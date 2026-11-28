@@ -115,6 +115,14 @@ noref void(float apiver, string enginename, float enginever) CSQC_Init = {
     registercommand("wpp_status");
     registercommand("perf_status");
     registercommand("fopm_smooth_status");
+    registercommand("+race_board");
+    registercommand("-race_board");
+    registercommand("race_view_seek");
+    registercommand("race_view_pause");
+    registercommand("race_view_speed");
+    registercommand("race_view_follow");
+    registercommand("race_view_cam");
+    registercommand("race_view_restart");
     for(float i = 0; i < MENU_OPTION.length - 1; i++) {
         registercvar(strcat("fo_menu_option_",MENU_OPTION[i]), MENU_OPTION[i]);
     }
@@ -139,7 +147,11 @@ noref void(float apiver, string enginename, float enginever) CSQC_Init = {
     SetupAliases();
 
     player_menu_type = 0;
-    if (!is_demo) {
+    Race_ClientInit();
+    RaceView_Init();
+    if (race_view_possible) {
+        // The race view: no connection, no connect menu.
+    } else if (!is_demo) {
         TF_Menu_Connect();
     } else {
         setpause(TRUE);
@@ -362,6 +374,8 @@ void Web_KeepSpectating() {
 }
 
 noref void(float width, float height, float menushown) CSQC_UpdateView = {
+    if (RaceView_Frame(width, height))
+        return;
     FO_RefreshLocalSettings();  // before prediction (the viewmodel predraw) reads them
 
     clearscene();
@@ -369,6 +383,7 @@ noref void(float width, float height, float menushown) CSQC_UpdateView = {
 
     Web_KeepSpectating();
     TF_Menu_Connect_Poll();
+    Race_ClientFrame();
 
     if (!is_demo || TrackingPlayer())
       setproperty(VF_DRAWCROSSHAIR, 1);
@@ -386,6 +401,7 @@ noref void(float width, float height, float menushown) CSQC_UpdateView = {
     float mask = MASK_ENGINE;
     if (!intermission)
         mask |= WPP_ViewModelMask();
+    Race_ShowEyesPrepare();
     addentities(mask);
 
     // At intermission the engine has the view at the intermission camera, and
@@ -397,6 +413,7 @@ noref void(float width, float height, float menushown) CSQC_UpdateView = {
     } else {
         PM_SpecView();
     }
+    Race_ShowView();
     // After the replay, so a door is drawn at the clock of the eye just placed.
     DoorPred_AddToScene();
     WP_DrawSentryRange();
@@ -404,9 +421,13 @@ noref void(float width, float height, float menushown) CSQC_UpdateView = {
 
     PM_SmoothProbe(PM_ViewOrigin());
 
+    Race_DrawCheckpoints();
+    vector race_eye = getproperty(VF_ORIGIN);
     renderscene();
     if (PM_Enabled())
         PMD_RenderView();
+    Race_DrawTags(race_eye);
+    Race_DrawCPArrow(race_eye, [width, height]);
 
     //FO_CussCrosshair(width, height);
 
@@ -633,6 +654,8 @@ static void DeactivatePlusSlot(int idx) {
 
 noref float(string cmd) CSQC_ConsoleCommand = {
     tokenize_console(cmd);
+    if (RaceView_Command(argv(0)) || Race_ConsoleCommand(argv(0)))
+        return TRUE;
 
     switch(argv(0)) {
         case "pmd":
@@ -890,6 +913,12 @@ void(float isnew) CSQC_Ent_Update = {
             break;
         case ENT_DOOR:
             EntUpdate_Door(isnew);
+            break;
+        case ENT_RACEGHOST:
+            EntUpdate_RaceGhost(isnew);
+            break;
+        case ENT_RACEGHOSTPROJ:
+            EntUpdate_RaceGhostProj(isnew);
             break;
         default:
             error("Unhandled CSQC entity\n");

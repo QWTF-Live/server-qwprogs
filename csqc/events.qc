@@ -494,6 +494,9 @@ void() CSQC_Parse_Event = {
         case MSG_MENU_CANCEL:
             Menu_Cancel();
             break;
+        case MSG_RACE:
+            Race_Parse();
+            break;
     }
 }
 

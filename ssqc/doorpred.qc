@@ -12,6 +12,7 @@
 // the engine's to do, so it stays an engine entity.
 
 static int dn_next_serial;
+float dn_ready;     // the doors have their companions (race's snapshot waits for it)
 static float dn_frame_end, dn_frame_start, dn_previous_start;
 
 .entity dn_net;         // a door: its companion
@@ -348,6 +349,7 @@ void DoorNet_Frame() {
             n++;
         }
         dprint(sprintf("doorpred: %d of %d doors predicted\n", n, all));
+        dn_ready = TRUE;
     }
 
     DoorNet_ListViewers();

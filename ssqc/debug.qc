@@ -1,6 +1,8 @@
 float () CheckExistence;
 entity(float gno) Findgoal;
 
+float WS_Park(entity e);
+void Race_ProjRemoved(entity e);
 void (entity te) dremove =
 {
     if (te == world) {
@@ -13,6 +15,10 @@ void (entity te) dremove =
         return;
 
     DoorNet_Retire(te);
+    Race_ProjRemoved(te);
+    // Race keeps every map entity's edict for the world restore.
+    if (WS_Park(te))
+        return;
     te.is_removed = TRUE;
     remove(te);
 };

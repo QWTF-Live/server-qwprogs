@@ -47,6 +47,17 @@ New commands
 * `localinfo ghost_lockout_snapshots 1` commands generated against the last N snapshots before a death are not replayed for the dead player
 * rcon without the correct `rcon_password` is ruled on per command against the level of the player sending it: `map` needs 1, `quit` 2, anything else 3, and `quit` needs 3 while a pug or quad is on. The level comes from the site -- games played, or an override set from the bot with `set <user> admin <n>`. Level 1 or better is also what makes you an in-game admin for the menus, votes and kicks; that flag grants no rcon of its own. Levels are cached in `data/admin_levels.txt` and survive a map change; an admin is told what they have on login and has `rcon_password` set for them, so nobody needs a password of their own and `rcon_password` can change without telling them. With the correct password rcon is unchanged (needs the fteqw fork)
 * `localinfo pusher_buffer 25`, `localinfo pusher_max 200` per-client door/pusher advance, ms: closing doors are shown ping plus buffer ahead, opening doors where they are; a door a player's own path will open is shown opening from that moment, to that player (see antilag.md)
+* Race mode ghosts and HUD (`localinfo race on`; see race-design.md):
+  * `fo_race_ghosts -1` which ghosts to show: a mask of 1 gold, 2 silver, 4 bronze, 8 your own PB; `-1` the default (gold and your PB while racing, the podium while spectating), `15` all, `0` none. Also on the race menu's "Ghosts" item
+  * `cmd ghosts [mask]` the same, sent directly; no mask restores the default
+  * `fo_race_ref pb` what the splits' large delta compares with: `pb` your PB on the board, or `1`, `2`, `3` that podium place (falls back to `1`)
+  * `fo_race_ghost_style 1` `1` see-through screen-door ghosts, `0` plain translucent ones
+  * `fo_race_tags 1` name tags over ghosts (medal, name, time)
+  * `fo_race_checkpoints 1` draw the course's checkpoints, the start ring and the arrow to the next checkpoint
+  * `fo_race_follow 1` a spectator with nobody racing follows the showcase run: `1` chase camera, `2` its eyes, `0` your own view
+  * `+race_board` bind: show the top ten of the course and class while held. `cmd raceboard [class]` shows it for a few seconds (another class's board with the class number), as `top10` does
+  * Race card: after a run, your time, rank, PB and record deltas and splits, provisional until the web app's verdict arrives; `race` dismisses it
+  * Race view (no server): with `pr_csqc_formenus 1` and `fortress/data/raceview/list.txt` present, csprogs plays the listed traces on the listed map. `race_view_seek <ms>`, `race_view_pause [0|1]`, `race_view_speed <0.25..4>`, `race_view_follow <run, -1 free>`, `race_view_cam <0 free, 1 chase, 2 eyes>`, `race_view_restart`; free fly with mouse, WASD, space, ctrl, shift
   
 Client commands, default shown:
   

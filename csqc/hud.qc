@@ -1212,5 +1212,16 @@ void Hud_UpdateView(float width, float height, float menushown) {
         incremental_hud.idx = (incremental_hud.idx + 1) % HUDP_COUNT;
     }
 
+    // The race clock counts milliseconds: every frame, not in the rotation.
+    FO_Hud_Panel* rc = getHudPanel(HUDP_RACETIMER);
+    if (rc->Display && id != HUDP_RACETIMER && Race_Active()) {
+        sui_begin(width, height);
+        HRC_Invalidate(rc);
+        HRC_SetActive(rc);
+        Hud_DrawPanel(rc);
+        sui_end();
+    }
+
     HRC_Render();
+    Race_DrawPanels(width, height);
 }

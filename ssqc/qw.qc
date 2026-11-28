@@ -586,6 +586,7 @@ float gametime;
 string gametime_string;
 float is_countdown;
 float duelmode;
+float race_mode;     // ssqc/race.qc; set at worldspawn, unlike the others
 float duel_reset_delay;
 float duel_reset_timer;
 float no_fire_mode;

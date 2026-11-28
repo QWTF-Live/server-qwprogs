@@ -362,6 +362,7 @@ void () teleport_touch = {
             (v_forward * other.velocity_y);
         return;
     }
+    Race_Teleported(other, other.origin);
     setorigin(other, t.origin);
     other.angles = t.mangle;
 
@@ -459,7 +460,7 @@ void () trigger_onlyregistered_touch = {
     if (cvar("registered")) {
         self.message = "";
         SUB_UseTargets();
-        remove(self);
+        dremove(self);
     } else if (self.message != "") {
         CenterPrint(other, self.message);
         FO_Sound(other, CHAN_BODY, "misc/talk.wav", 1, ATTN_NORM);

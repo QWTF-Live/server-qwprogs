@@ -197,8 +197,17 @@ float RewindPlayersExcept(entity except, float farthest_rewind_point) {
 // seen (the ghost replay in client.qc).
 void Forward_Projectile(int fpp_type, entity proj) {
     float ping;
+    float now = RealTime();
+    // The clock the start is taken from.  For a stamped command, the command
+    // clock -- `time` inside the warp -- rather than real time: the client
+    // chains that one to the bit and can only estimate real time, which split
+    // the two copies' starts by up to the estimate's error (a millisecond on a
+    // LAN, twenty past the credit) and decided the cap differently near it.
+    // Outside the warp (a latched throw from its timer) `time` is real time.
+    float clock = now;
     if (tf_config.cmd_time && proj.owner.classname == "player" && proj.owner.cmd_stamp_clock > 0) {
-        ping = min((RealTime() - proj.owner.cmd_stamp_clock) * 1000,
+        clock = time;
+        ping = min((clock - proj.owner.cmd_stamp_clock) * 1000,
                    tf_config.max_rewind_ms - 25);
         // Forward_ProjectOffset takes a server frame off whatever it is given,
         // on the basis that a ping is an estimate.  The stamp is exact, and the
@@ -221,7 +230,7 @@ void Forward_Projectile(int fpp_type, entity proj) {
                        dynamic_dt > 0;
 
     float phys_flags = PHYSF_CONSUME_ALL;
-    float stime = RealTime();
+    float stime = clock;
 
     // Rewound flight resolves players at each step's time from the engine's
     // history; the shooter stays live, the projectile leaves from where they
@@ -230,6 +239,13 @@ void Forward_Projectile(int fpp_type, entity proj) {
         stime -= dynamic_dt;
         phys_flags |= PHYSF_REWIND_PLAYERS | PHYSF_REWIND_EXCLUDE_OWNER;
     }
+    // Never ahead of the world.  The chain can lead real time by most of a
+    // frame, and a copy started in the future has flown less at every world
+    // instant: its impact is found later, past the push's due on the chain,
+    // and the shooter's push is released a command after the one the client
+    // chose (measured: 4.13u, 295 u/s on a LAN rocket).  The client takes the
+    // same minimum against its estimate of real time.
+    stime = min(stime, now);
 
     // Static projection happens instantly.  If rewind is active, we'll do it at
     // a prior point in time, but we don't advance time while stepping.

@@ -2015,28 +2015,28 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   float static_dt = push_t.static_ms / 1000.0;
 
   // Note: We use true time here as created projectiles exist outside of pred.
-  // Where the server's copy will start.  Forward_Projectile starts it at its
-  // real time less the type's ping credit for the command's age -- real time
-  // less the stamp -- and pulls it back only where REWIND_PROJ_FIRE applies.
-  // The stamp is the server's for this frame, rebuilt from the echoed stamp of
-  // the last acked command plus frame lengths since. Movement supplies the
-  // skew from the command clock to the world receipt estimate. A type whose credit
-  // covers the age starts on the stamp exactly, the drift cancelling; one
-  // whose credit falls short starts later by the remainder, and there the
-  // drift is the error.
+  // Where the server's copy will start.  Forward_Projectile starts it at the
+  // command clock less the type's ping credit for the command's age -- the
+  // command clock less the stamp -- and pulls it back only where
+  // REWIND_PROJ_FIRE applies.  Both are rebuilt here to the bit: the stamp and
+  // the chain from the echoed state of the last acked command plus frame
+  // lengths since.  So the start is exact, except where the server caps it at
+  // its real time -- a chain leading the world by more than the credit, which
+  // on a LAN is about half the shots -- and there movement's skew estimates
+  // that real time.
   float stamp_anchor = pstate_pred.pmove.cmd_servertime;
   if (tf_config.cmd_time && stamp_anchor > 0) {
-      float real_time = pstate_pred.server_time;
-      // Forward_Projectile starts on world time, outside the command warp.
+      float chain = pstate_pred.server_time;
+      float real_time = chain;
       if (PM_Enabled())
           real_time -= pstate_pred.pmove.cmd_clock_skew;
-      float age_ms = (real_time - stamp_anchor) * 1000;
+      float age_ms = (chain - stamp_anchor) * 1000;
       ProjectResult srv = Forward_ProjectOffset(fpp_type,
           min(age_ms, tf_config.max_rewind_ms - 25) + SERVER_FRAME_MS, gren1);
       // FPF_NO_REWIND is server-side state, set on the in-hand blast alone,
       // and that copy sets its own start below (CP_DROP), so it is not asked.
       float pull = RewindFlagEnabled(REWIND_PROJ_FIRE) ? srv.dynamic_ms / 1000.0 : 0;
-      proj.starttime = real_time - pull;
+      proj.starttime = min(chain - pull, real_time);
   } else if (PM_Enabled() && pstate_pred.server_time > 0) {
       // With no echoed stamp, use the world estimate that movement rebuilds.
       // The render clock is behind receipt and can expire a local copy early.

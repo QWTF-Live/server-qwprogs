@@ -30,8 +30,10 @@
 
 static float pmqc_mode;
 static float pmqc_minpitch, pmqc_maxpitch;
+static float pmqc_sv_maxspeed;   // sv_maxspeed, for a player with no maxspeed of its own
 
 .entity pmqc_touched[PMQC_TOUCH_MAX];   // solid entities touched this packet, each once
+.vector pmqc_angles;   // the body's angles after the last command
 
 // Dual-mode tallies, per player.
 .float pmqc_n, pmqc_nbad, pmqc_maxpos, pmqc_maxvel, pmqc_sumpos;
@@ -42,10 +44,9 @@ static float pmqc_minpitch, pmqc_maxpitch;
 void PMQC_ServerVars() {
     pmqc_vars.gravity = cvar("sv_gravity");
     pmqc_vars.stopspeed = cvar("sv_stopspeed");
-    pmqc_vars.maxspeed = cvar("sv_maxspeed");
+    pmqc_sv_maxspeed = cvar("sv_maxspeed");
     pmqc_vars.spectatormaxspeed = cvar("sv_spectatormaxspeed");
     pmqc_vars.accelerate = cvar("sv_accelerate");
-    pmqc_vars.airaccelerate = cvar("sv_airaccelerate");
     pmqc_vars.wateraccelerate = cvar("sv_wateraccelerate");
     pmqc_vars.friction = cvar("sv_friction");
     pmqc_vars.waterfriction = cvar("sv_waterfriction");
@@ -87,7 +88,7 @@ void PMQC_ServerVars() {
 // Per player: maxspeed and the gravity multiplier, as the engine's path takes
 // them from the client record it refreshes from these fields each frame.
 static void PMQC_PlayerVars(entity e) {
-    pmqc_vars.maxspeed = e.maxspeed ? e.maxspeed : cvar("sv_maxspeed");
+    pmqc_vars.maxspeed = e.maxspeed ? e.maxspeed : pmqc_sv_maxspeed;
     pmqc_vars.entgravity = e.gravity ? e.gravity : 1;
 }
 
@@ -140,6 +141,13 @@ static void PMQC_EngineMove(float msec) {
 void PMQC_PacketEnd(entity pl) {
     for (float i = 0; i < PMQC_TOUCH_MAX; i++)
         pl.pmqc_touched[i] = world;
+    // The pitch each command restored (SV_RunClientCommand) stands clamped
+    // between packets, as SV_RunCmd left it.
+    entity held = self;
+    self = pl;
+    PMQC_ClampPitch();
+    self = held;
+    pl.pmqc_angles = pl.angles;
 }
 
 // What the engine does after each half's move: link, touch the triggers the
@@ -152,7 +160,12 @@ static void PMQC_Touch(entity pl) {
     setorigin(pl, pl.origin);
     if (ghost_command)
         return;   // replay only moves against the map and touches nothing
+    // The engine's touch sets time to the physics frame's and leaves it: the
+    // command after a trigger then published its clock against a different
+    // reference from one that touched none, up to a frame apart.
+    float held_time = time;
     touchtriggers(pl);
+    time = held_time;
 
     entity held_self = self, held_other = other;
     for (float i = 0; i < pmqc.numtouch; i++) {
@@ -286,7 +299,27 @@ void SV_RunClientCommand() {
     // After PreThink: even a brush removed there is absent from this move.
     DoorNet_ConsumeRetirements();
     DoorNet_RecordCollisions();
+    float raw_pitch = self.v_angle_x;
     PMQC_MoveCommand();
+    float clamped = self.v_angle_x;
     if (!self.is_spectator && self.classname == "player")
         PlayerPostThinkCommand();
+    // The engine sends a reliable angle change for any difference between
+    // v_angle now and as the command set it; SV_RunCmd clamped after making
+    // that test.  Clamped here, every over-limit command (concussion's input
+    // can carry one) pulled the view back by its overshoot, each in flight.
+    // The move and the command's fire used the clamped pitch; hand the
+    // command's own back, unless something since has set it.
+    if (!self.fixangle && self.v_angle_x == clamped)
+        self.v_angle_x = raw_pitch;
+    self.pmqc_angles = self.angles;
+}
+
+// SV_RunCmd turned the body to the view only for a player with a movetype;
+// the hook's path does it for any player alive, before PlayerPreThink, so a
+// settled feign (MOVETYPE_NONE) turned with the mouse.  Put back what the
+// last command left.
+void PMQC_HoldAngles() {
+    if (self.movetype == MOVETYPE_NONE && self.health > 0)
+        self.angles = self.pmqc_angles;
 }

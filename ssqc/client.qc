@@ -2907,6 +2907,7 @@ void () PlayerPreThink = {
     self.cmd_servertime = input_servertime;
     if (self.is_spectator)
         return;
+    PMQC_HoldAngles();
 
     self.pm_in_command = TRUE;
     PMD_BeginCommand(self);

@@ -52,7 +52,7 @@ const int PMQC_SOLIDMASK = CONTENTBIT_SOLID | CONTENTBIT_PLAYERCLIP | CONTENTBIT
 // PMQC_ClientVars); maxspeed and entgravity are per player and set per move.
 struct PMQC_Vars {
     float gravity, stopspeed, maxspeed, spectatormaxspeed;
-    float accelerate, airaccelerate, wateraccelerate;
+    float accelerate, wateraccelerate;   // the move accelerates by `accelerate` in the air too
     float friction, waterfriction, flyfriction, entgravity;
     float bunnyspeedcap, watersinkspeed, ktjump, edgefriction;
     float walljump, slidefix, airstep, pground, stepdown, slidyslopes;

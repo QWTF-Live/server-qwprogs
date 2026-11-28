@@ -2381,13 +2381,12 @@ static void PM_ApplyNudges(entity ent, float seq, float sitime, float eitime, fl
 
 // movevars_t as the engine's client fills it: the stats the server publishes
 // and the pm_* serverinfo keys, the same cvars the server reads for its own
-// copy (PMQC_ServerVars).  Once a frame, from main.qc.
+// copy (PMQC_ServerVars).  Once per server frame received, from main.qc.
 void PMQC_ClientVars() {
     pmqc_vars.gravity = getstatf(STAT_MOVEVARS_GRAVITY);
     pmqc_vars.stopspeed = getstatf(STAT_MOVEVARS_STOPSPEED);
     pmqc_vars.spectatormaxspeed = getstatf(STAT_MOVEVARS_SPECTATORMAXSPEED);
     pmqc_vars.accelerate = getstatf(STAT_MOVEVARS_ACCELERATE);
-    pmqc_vars.airaccelerate = getstatf(STAT_MOVEVARS_AIRACCELERATE);
     pmqc_vars.wateraccelerate = getstatf(STAT_MOVEVARS_WATERACCELERATE);
     pmqc_vars.friction = getstatf(STAT_MOVEVARS_FRICTION);
     pmqc_vars.waterfriction = getstatf(STAT_MOVEVARS_WATERFRICTION);

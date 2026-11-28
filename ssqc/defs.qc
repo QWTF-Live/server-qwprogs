@@ -68,6 +68,7 @@ void (entity p) Sentry_CheckAimStat;   // sentry.qc
 void PMQC_ServerVars();                 // playermove.qc
 void PMQC_Status(entity to);
 void PMQC_PacketEnd(entity pl);
+void PMQC_HoldAngles();
 float SpawnProtectedFrom(entity targ, entity inflictor, entity attacker);   // combat.qc
 void SpawnProtect_End(entity p);
 void SpawnProtect_Pulse();

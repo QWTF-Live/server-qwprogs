@@ -83,11 +83,11 @@ typedef struct DN_Collision {
 // Ghost (tf_config.cmd_time): a copy of the player as of its last command
 // applied alive.  Commands the client generated before it learned of its
 // death are run against it, so what the client fired while still predicting
-// itself alive is fired here too, from where the engine's own physics puts it.
-// See Ghost_* in client.qc.
+// itself alive is fired here too, from where the same move as a live player's
+// puts it.  See Ghost_* in client.qc.
 float ghost_command;   // the command being run is the death ghost's: a shot it takes is owned by the real player, but nothing it lays outlives the death
 .entity ghost;
-.float ghost_time;               // real time of the command the ghost was taken after
+.float ghost_gen;                // spawn_gen of the life the ghost was taken in
 .float ghost_movetype;           // live movement type before storage neutralisation
 
 // Command clock (tf_config.cmd_time): the client's stamp shifted by a
@@ -872,6 +872,13 @@ float FO_FlashDimension;
 // Defined in tfort.qc; declared here with the field, because every route that
 // drops a timer has to go through it.
 void FO_RetireGrenTimer(entity timer);
+// On a prime timer: the real time a death holds it until, so a throw the ghost
+// replays is still a throw (FO_HoldGrenAtDeath).  Zero when not held.
+.float gren_death_hold;
+void FO_HoldGrenAtDeath();
+void FO_EndGrenHold(entity p);
+void FO_GhostReleaseLatched();
+float Ghost_HoldUntil(entity p);
 .float last_throw;
 .float last_prime;
 .float conc_amp;

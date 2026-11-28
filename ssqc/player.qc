@@ -463,6 +463,7 @@ void () PlayerDie = {
             te = find(te, classname, "timer");
         }
     }
+    FO_HoldGrenAtDeath();   // ahead of the sweep, which would remove it
     TeamFortress_RemoveTimers();
 
     if (deathmatch || coop)

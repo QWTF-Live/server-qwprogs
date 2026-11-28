@@ -3364,21 +3364,34 @@ static void Ghost_Snapshot() {
         self.ghost = spawn();
     copyentity(self, self.ghost);
     Ghost_Neutralise(self.ghost);
-    self.ghost_time = RealTime();
+    self.ghost_gen = self.spawn_gen;
+}
+
+// The last real time this death's ghost can run a command, or 0 if it never
+// will.  The window's own bound, and what the death holds a grenade for.
+float Ghost_HoldUntil(entity p) {
+    if (!tf_config.cmd_time || !p.cmd_acked_time)
+        return 0;
+    if (!p.ghost)
+        return 0;   // no snapshot taken yet: run the command live
+    // Taken in the life that just ended (PlayerDie moved spawn_gen on by one).
+    // Not by time: a death dealt in the physics phase is dated by the physics
+    // frame, which trails the commands already run in that server frame, so
+    // the ghost taken after the last of them is stamped later than the death.
+    if (p.ghost_gen != p.spawn_gen - 1)
+        return 0;
+    return p.last_death + tf_config.max_rewind_ms / 1000 + 0.1;   // sanity bound
 }
 
 // Was the command being run generated before the client saw its death?
 static float Ghost_Window() {
-    if (!tf_config.cmd_time || !self.cmd_acked_time)
-        return FALSE;
-    if (!self.ghost)
-        return FALSE;   // no snapshot taken yet: run the command live
-    if (self.ghost_time > self.last_death)   // the ghost is from a later life
+    float until = Ghost_HoldUntil(self);
+    if (!until)
         return FALSE;
     float lockout = CF_GetSetting("gls", "ghost_lockout_snapshots", "1") * input_timelength;
     if (self.cmd_acked_time >= self.last_death - lockout)
         return FALSE;
-    if (RealTime() - self.last_death > tf_config.max_rewind_ms / 1000 + 0.1)   // sanity bound
+    if (RealTime() > until)
         return FALSE;
     return TRUE;
 }
@@ -3409,7 +3422,7 @@ static void Ghost_Carry(entity from, entity to) {
     to.pending_knock = from.pending_knock;   // one list, drained by whoever runs the command
     to.last_death = from.last_death;
     to.ghost = from.ghost;
-    to.ghost_time = from.ghost_time;
+    to.ghost_gen = from.ghost_gen;
     to.rj_trace_until = from.rj_trace_until;
     to.rj_cmd_trace_until = from.rj_cmd_trace_until;
 }
@@ -3476,6 +3489,7 @@ static void Ghost_RunCommand() {
 
     FO_CheckClientThink();
     PlayerPostThinkAlive();
+    FO_GhostReleaseLatched();
     PlayerKnock_Apply();
     ghost_command = FALSE;
 
@@ -3524,6 +3538,9 @@ void PlayerPostThinkCommand() {
     if (ghosted) {
         Ghost_RunCommand();   // the alive path and the knock drain, on the ghost
     } else if (self.deadflag || self.playerclass == 0) {
+        // The client knows it is dead: what the death held for the ghost goes,
+        // before an impulse here could throw it from the corpse.
+        FO_EndGrenHold(self);
         ImpulseCommands();
     } else {
         PlayerPostThinkAlive();

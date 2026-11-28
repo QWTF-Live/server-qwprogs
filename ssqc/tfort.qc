@@ -51,11 +51,16 @@ void () RemoveAutoIdTimer = {
 void RemovePrimedGrenades(entity player) {
     entity* ents;
     int count;
-    float removed = FALSE;
+    float removed = FALSE, held = FALSE;
 
     ents = find_list(classname, "primetimer", EV_STRING, count);
     for (int i = 0; i < count; i++)
         if (ents[i].owner == player) {
+            // The death's ghost may still throw it; FO_EndGrenHold removes it.
+            if (ents[i].gren_death_hold) {
+                held = TRUE;
+                continue;
+            }
             FO_RetireGrenTimer(ents[i]);
             removed = TRUE;
         }
@@ -65,8 +70,10 @@ void RemovePrimedGrenades(entity player) {
     // PlayerGren_Apply both return the moment they see it, so a player who had
     // latched a throw when the sweep ran could prime again and never throw
     // again -- every grenade sat in their hand until the backstop blew it up,
-    // which is the one path that clears the mask.
-    player.tfstate &= ~TFSTATE_GREN_MASK_ALL;
+    // which is the one path that clears the mask.  Not while a grenade is
+    // held for the ghost: the mask is its prime, and the throw it may latch.
+    if (!held)
+        player.tfstate &= ~TFSTATE_GREN_MASK_ALL;
 
     // Destroyed without detonating, so retire the overhead timer teammates
     // are showing.  Not only the death path: a class change and the teamplay
@@ -748,6 +755,55 @@ void (entity timer, float via) FO_SpawnThrownGrenade = {
     FOProj_Finalize(proj);
 }
 
+// A grenade primed at the death, with drop_grenades off.  The death used to
+// remove it on the spot, but the client goes on predicting itself alive until
+// the snapshot with the death reaches it, and a throw it made meanwhile it has
+// already shown leaving its hand.  That command is run as the ghost
+// (Ghost_RunCommand) and found nothing to throw.  So the death holds the timer
+// for as long as a ghost can run: the throw goes out from where the ghost is,
+// and whatever is still held when the window closes is removed, as the death
+// would have removed it.  Nothing held goes off in the hand: the corpse has no
+// hand, and with drop_grenades off it never had a grenade to drop.
+void FO_HoldGrenAtDeath() {
+    entity t = self.grenade_timer;
+    if (drop_grenades || !t || t.classname != "primetimer" || t.owner != self)
+        return;
+    t.gren_death_hold = Ghost_HoldUntil(self);
+}
+
+// The window is over: the client knows it is dead.
+void FO_EndGrenHold(entity p) {
+    entity t = p.grenade_timer;
+    if (!t || t.classname != "primetimer" || t.owner != p || !t.gren_death_hold)
+        return;
+    FO_RetireGrenTimer(t);
+    UpdateClientGrenadeThrown(p);
+}
+
+// A ghost command's throw of a held grenade, judged on the command clock as
+// the client judges it (CanThrowGrenade).  The timer's think cannot say: it runs
+// in the world's frame, where the player is a corpse, and once the grenade is
+// held it only polls, which FO_ThrowGrenade reads as the prime window and
+// latches the throw.  Released here by the first ghost command past the prime
+// window, refused past the late edge as FO_ThrowGrenade refuses it -- and
+// refused means kept, so the window's end removes it.
+void FO_GhostReleaseLatched() {
+    entity t = self.grenade_timer;
+    if (!t || t.classname != "primetimer" || !t.gren_death_hold)
+        return;
+    if (!(self.tfstate & TFSTATE_GRENTHROWING) || !self.last_prime)
+        return;
+    if (time < self.last_prime + 0.8)
+        return;   // still the prime window: stays latched
+    float late_edge = t.blast_cmd_due ? t.blast_cmd_due : t.heat;
+    if (time > late_edge - 0.1) {
+        self.tfstate &= ~TFSTATE_GRENTHROWING;
+        return;
+    }
+    FO_SpawnThrownGrenade(t, 1);
+    FO_RetireGrenTimer(t);
+}
+
 void (float inp) TeamFortress_PrimeThrowGrenade = {
     if (self.tfstate & TFSTATE_GREN_MASK_PRIMED) {
         if (!IsFeigned(self))
@@ -1133,6 +1189,19 @@ void PlayerGren_Apply() {
 
 void () FO_GrenadeThink = {
     local entity user = self.owner;
+
+    // Held by the death for its ghost (FO_HoldGrenAtDeath): the ghost's own
+    // commands release or refuse it, so here it only waits -- and goes when the
+    // window does, without a blast, as the death would have taken it.
+    if (self.gren_death_hold && (user.deadflag || user.has_disconnected)) {
+        if (!user.has_disconnected && RealTime() <= self.gren_death_hold) {
+            self.nextthink = time + GREN_BACKSTOP_POLL;
+            return;
+        }
+        UpdateClientGrenadeThrown(user);
+        FO_RetireGrenTimer(self);
+        return;
+    }
 
     // Claim: These cases do not exist for FO; to be removed once proven true.
     if (user.deadflag || user.has_disconnected) {

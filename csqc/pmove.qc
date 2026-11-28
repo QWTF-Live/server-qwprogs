@@ -1207,7 +1207,7 @@ static void PM_NudgeDash(PM_Nudge* nudge, entity ent) {
     ent.velocity = nudge->dash_vel;
 }
 
-void PM_AddNudgeDash(float cseq, vector command_forward) {
+void PM_AddNudgeDash(float cseq, vector command_angles) {
     PM_Nudge* n = find_nudge_slot();
     if (!n)
         return;
@@ -1215,12 +1215,17 @@ void PM_AddNudgeDash(float cseq, vector command_forward) {
     n->nat = NA_SEQ;
     n->seq = cseq;
 
-    // The server uses the model's forward, with one third of the view pitch.
-    // The command's original forward precedes the post-move weapon pitch
-    // clamp. Keep the model's pitch and leave the weapon aim basis untouched.
-    vector horizontal = [command_forward.x, command_forward.y, 0];
-    float pitch = atan2(command_forward.z, vlen(horizontal));
-    n->dash_vel = normalize(horizontal) * (540 * cos(pitch / 3));
+    // CF_Scout_Dash is makevectors(self.angles), v_forward * 540: the model
+    // angles the movement hook sets from the command, a third of the pitch
+    // (r_meshpitch -1) and the yaw, before the post-move weapon pitch clamp.
+    // The same call on the same numbers, so the dash is the server's to the
+    // bit; rebuilding the pitch from the command's forward with atan2 and
+    // normalize was the same vector a few ulps off.  The weapon aim basis is
+    // the caller's, so it goes back as it was.
+    vector held_forward = v_forward, held_right = v_right, held_up = v_up;
+    makevectors([-command_angles.x / 3, command_angles.y, 0]);
+    n->dash_vel = v_forward * 540;
+    v_forward = held_forward; v_right = held_right; v_up = held_up;
     n->dash_vel.z = 181;
 }
 

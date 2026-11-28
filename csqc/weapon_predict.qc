@@ -894,8 +894,8 @@ void WP_HandleGrenadeInputs() {
 }
 
 float PM_Enabled();
-void PM_AddNudgeDash(float cseq, vector command_forward);
-static vector wp_move_forward;
+void PM_AddNudgeDash(float cseq, vector command_angles);
+static vector wp_move_angles;   // the command's own angles, before the weapon clamp
 
 
 static float disp_index, sentry_index;
@@ -1389,7 +1389,7 @@ static void WP_Special() {
         case PC_SCOUT:
             cooldown = 1;
             if (PM_Enabled() && IsEffectFrame()) {
-                PM_AddNudgeDash(pstate_pred.seq, wp_move_forward);
+                PM_AddNudgeDash(pstate_pred.seq, wp_move_angles);
                 Predicted_Sound("dash.wav", CHAN_BODY, 1);
             }
             break;
@@ -2870,7 +2870,7 @@ static void WP_UpdatePredict() {
         if (!getinputstate(pframe) || input_timelength <= 0)
             break;
         makevectors(input_angles);
-        wp_move_forward = v_forward;
+        wp_move_angles = input_angles;
         vector action_angles = input_angles;
         // Native clamps v_angle after movement, before weapon actions. FO
         // concussion can exceed the limits after the engine's input clamp.

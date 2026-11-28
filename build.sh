@@ -1,4 +1,4 @@
 #!/bin/bash
 
-LOGIN_SALT=qwtfl!ve make && pkill fteqw-sv
+make && pkill fteqw-sv
 

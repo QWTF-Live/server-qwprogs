@@ -375,7 +375,6 @@ void () worldspawn = {
     login_required = CF_GetSetting("quadmode", "quadmode", "off") ||
                      CF_GetSetting("pug", "pug", "off");
     login_allow_nonce = CF_GetSetting("lgn", "login_nonce", "1");
-    login_salt = CF_GetSettingRaw("lgs", "login_salt", "sodium");
 
     entity worldspawnent;
     worldspawnent = spawn();

@@ -27,8 +27,8 @@ ifeq ($(strip $(PHASH)),)
 endif
 
 all:
-	fteqcc64 -DVER=\"$(VER)\" -DREV=\"$(REV)\" -DPHASH=\"$(PHASH)\" -DLOGIN_SALT=\"$(LOGIN_SALT)\" ./ssqc/progs.src
-	fteqcc64 -DVER=\"$(VER)\" -DREV=\"$(REV)\" -DPHASH=\"$(PHASH)\" -DLOGIN_SALT=\"$(LOGIN_SALT)\" ./csqc/csprogs.src
+	fteqcc64 -DVER=\"$(VER)\" -DREV=\"$(REV)\" -DPHASH=\"$(PHASH)\" ./ssqc/progs.src
+	fteqcc64 -DVER=\"$(VER)\" -DREV=\"$(REV)\" -DPHASH=\"$(PHASH)\" ./csqc/csprogs.src
 	fteqcc64 -DVER=\"$(VER)\" -DREV=\"$(REV)\" ./menu/menu.src
 
 clean:

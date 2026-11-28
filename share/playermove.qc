@@ -922,7 +922,10 @@ static void PMQC_SpectatorMove() {
 // One command of at most 50 ms: origin, angles and velocity modified in place.
 
 static void PMQC_PlayerMove() {
-    pmqc_frametime = pmqc.msec * 0.001;
+    // The engine's product is in double: msec / 1000 is the float it rounds
+    // to for every length, msec * 0.001 in float is a unit off for 141 of
+    // 1..255 (5, 10, 29 and 30 among them).
+    pmqc_frametime = pmqc.msec / 1000;
 
     if (pmqc.pm_type == PMQC_NONE || pmqc.pm_type == PMQC_FREEZE) {
         PMQC_CategorizePosition();

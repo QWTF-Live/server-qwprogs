@@ -337,51 +337,15 @@ void PM_SetPushVolumes(float n) {
     }
 }
 
-// Does the segment from a to b touch the box the way the server would?  One
-// axis at a time, narrowing the range of the segment that could still be
-// inside all of them.
-//
-// Leaving does not count.  The server picks triggers up from the move's own
-// traces and from where the move ended, so entering one, crossing it, or
-// staying in it all touch, but a frame that starts inside and ends outside
-// does not -- and on a pad that frame is a second launch the server never
-// gave.
-float PM_SegHitsBox(vector a, vector b, vector lo, vector hi) {
-    vector d = b - a;
-    float tmin = 0, tmax = 1, t1, t2, t;
-
-    for (float axis = 0; axis < 3; axis++) {
-        float da = axis == 0 ? d_x : (axis == 1 ? d_y : d_z);
-        float aa = axis == 0 ? a_x : (axis == 1 ? a_y : a_z);
-        float la = axis == 0 ? lo_x : (axis == 1 ? lo_y : lo_z);
-        float ha = axis == 0 ? hi_x : (axis == 1 ? hi_y : hi_z);
-
-        if (fabs(da) < 0.000001) {
-            if (aa < la || aa > ha)
-                return FALSE;   // parallel to this slab and outside it
-            continue;
-        }
-        t1 = (la - aa) / da;
-        t2 = (ha - aa) / da;
-        if (t1 > t2) { t = t1; t1 = t2; t2 = t; }
-        if (t1 > tmin) tmin = t1;
-        if (t2 < tmax) tmax = t2;
-        if (tmin > tmax)
-            return FALSE;
-    }
-    if (tmin <= 0 && tmax < 1)
-        return FALSE;   // started inside and left: the server does not re-touch
-    return TRUE;
-}
-
-// The engine collects the triggers a player sweeps through during the move and
-// touches them after it, so a volume entered and left inside one frame still
-// fires.  Testing only where the frame ended misses the fast ones by a frame,
-// which on a pad is the difference between being launched now and next frame.
-// Sweep the player's box along the move instead, which is the same as sweeping
-// its origin through the volume grown by the box.
-static void PM_PushVolumes(entity ent, vector from) {
-    if (!CVARF(fopm_pushpred) || !pm_npush)
+// The server touches triggers where each half of the move ends (touchtriggers
+// in PMQC_Touch), by overlap, edges included; its move's traces pass through
+// them.  So the test is where the half ended, not a sweep along it: a pad's
+// corner grazed on the way does not launch (DoorPred_Touch is the same rule).
+// And only the living: trigger_push_touch wants health, and what has none --
+// a classless player in noclip, a frozen corpse -- is not solid and touches
+// no trigger at all.
+static void PM_PushVolumes(entity ent) {
+    if (!CVARF(fopm_pushpred) || !pm_npush || !game_state.is_alive)
         return;
     // The volume arrives as the absolute bounds the server keeps, which the
     // engine already grew by a unit when it linked the trigger, and the box it
@@ -395,7 +359,9 @@ static void PM_PushVolumes(entity ent, vector from) {
             continue;
         vector lo = pm_push[i].mins - ent.maxs - margin;
         vector hi = pm_push[i].maxs - ent.mins + margin;
-        if (!PM_SegHitsBox(from, ent.origin, lo, hi))
+        if (ent.origin.x < lo.x || ent.origin.x > hi.x ||
+            ent.origin.y < lo.y || ent.origin.y > hi.y ||
+            ent.origin.z < lo.z || ent.origin.z > hi.z)
             continue;
         ent.velocity = pm_push[i].vel;
         PMD_Event(PMDE_PUSH);
@@ -2759,6 +2725,9 @@ static void RunPlayerPhysicsHalf(float msec, float door_t, vector ride_shift, fl
         DoorPred_Touch(ent, door_t);
         ent.origin += ride_shift;
     }
+    ent.origin -= ride_shift;   // the pads stand in world coordinates
+    PM_PushVolumes(ent);
+    ent.origin += ride_shift;
 }
 
 // A command longer than 50 ms moves in the halves SV_RunCmd made of it, the
@@ -3064,8 +3033,6 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
             if (pm.seq != clientcommandframe)
                 DoorPred_DebugShown(pm.seq, ent.origin);
         }
-
-        PM_PushVolumes(ent, pm_moved_from);
 
         // Alive PostThink updates concussion before dash and the knock drain.
         // A stumble transforms horizontal velocity, so these cannot commute.

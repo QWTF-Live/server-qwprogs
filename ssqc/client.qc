@@ -3485,7 +3485,7 @@ static void Ghost_RunCommand() {
 
     FO_CheckClientThink();
     PlayerPostThinkAlive();
-    FO_GhostReleaseLatched();
+    FO_ReleaseLatched();
     PlayerKnock_Apply();
     ghost_command = FALSE;
 
@@ -3540,6 +3540,7 @@ void PlayerPostThinkCommand() {
         ImpulseCommands();
     } else {
         PlayerPostThinkAlive();
+        FO_ReleaseLatched();
     }
 
     // After the weapon frame, so a projectile fired by this command that

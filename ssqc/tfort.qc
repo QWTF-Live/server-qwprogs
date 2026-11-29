@@ -670,8 +670,8 @@ void (entity timer, float via) FO_SpawnThrownGrenade = {
 
     // Which command the throw lands on.  via=0 is the release itself, inside
     // the command that carried it; via=1 is a release latched during the prime
-    // window and spawned later by the timer's think, in the physics phase
-    // between two commands -- the same place the held grenade materialises.
+    // window, spawned by the first command past it (FO_ReleaseLatched) or, if
+    // the holder's commands stop, by the timer's think.
     rj_trace("S: gren-thrown t=%.3f via=%.0f seq=%.0f clk=%.4f heat=%.4f org=%v\n",
              time, via, user.cmd_sequence, user.cmd_clock, timer.heat, user.origin);
     user.rj_cmd_trace_until = RealTime() + 0.16;
@@ -779,23 +779,30 @@ void FO_EndGrenHold(entity p) {
     UpdateClientGrenadeThrown(p);
 }
 
-// A ghost command's throw of a held grenade, judged on the command clock as
-// the client judges it (CanThrowGrenade).  The timer's think cannot say: it runs
-// in the world's frame, where the player is a corpse, and once the grenade is
-// held it only polls, which FO_ThrowGrenade reads as the prime window and
-// latches the throw.  Released here by the first ghost command past the prime
-// window, refused past the late edge as FO_ThrowGrenade refuses it -- and
-// refused means kept, so the window's end removes it.
-void FO_GhostReleaseLatched() {
+// The last moment a throw is taken rather than refused: a tenth before the
+// blast, its command-clock due when it has one (FO_ThrowGrenade, and the
+// release of a latched one).
+float FO_GrenThrowEdge(entity timer) {
+    return (timer.blast_cmd_due ? timer.blast_cmd_due : timer.heat) - 0.1;
+}
+
+// A throw latched during the prime window, released by the first command past
+// it, judged on the command clock as the client judges it (CanThrowGrenade):
+// the command the client shows its copy on.  The timer's think runs in the
+// world's frame, a frame or more from that command, so it only polls while the
+// holder's commands run.  The death ghost's commands release a grenade held
+// for them the same way; past the late edge the throw is refused as
+// FO_ThrowGrenade refuses it -- and refused means kept, so the window's end
+// removes it.
+void FO_ReleaseLatched() {
     entity t = self.grenade_timer;
-    if (!t || t.classname != "primetimer" || !t.gren_death_hold)
+    if (!t || t.classname != "primetimer" || t.weapon == GREN_CALTROP)
         return;
     if (!(self.tfstate & TFSTATE_GRENTHROWING) || !self.last_prime)
         return;
     if (time < self.last_prime + 0.8)
         return;   // still the prime window: stays latched
-    float late_edge = t.blast_cmd_due ? t.blast_cmd_due : t.heat;
-    if (time > late_edge - 0.1) {
+    if (time > FO_GrenThrowEdge(t)) {
         self.tfstate &= ~TFSTATE_GRENTHROWING;
         return;
     }
@@ -1213,13 +1220,18 @@ void () FO_GrenadeThink = {
         return;
     }
 
-    // This timer fires at most 2 times:
-    // - Once at 0.8s, this is the first time you are allowed to throw.  We catch
-    // GRENTHROWING which latches this state for throws before this point.
-    // - A second time at the grenade's expiration for the case it was not thrown.
-    // We remove the timer if the client throws before expiration.
+    // Until the grenade's expiry this timer polls: a throw latched in the prime
+    // window (GRENTHROWING) is released by the holder's next command past 0.8s,
+    // and by the timer only if those commands stop.  At expiry it goes off in
+    // the hand.  A throw before then removes the timer.
     if (time < self.heat) {
-        if (user.tfstate & TFSTATE_GRENTHROWING) {  // Latched throw case.
+        // A latched throw is the command's to release (FO_ReleaseLatched), while
+        // the holder's commands run; this waits, and spawns it only if they stop.
+        float window = self.heat - GREN_FUSE + 0.8;
+        if ((user.tfstate & TFSTATE_GRENTHROWING) && self.weapon != GREN_CALTROP &&
+            user.last_prime && user.cmd_clock && time < window + GREN_BACKSTOP_WAIT) {
+            self.nextthink = time + GREN_BACKSTOP_POLL;
+        } else if (user.tfstate & TFSTATE_GRENTHROWING) {  // Latched throw case.
             FO_SpawnThrownGrenade(self, 1);   // latched during the prime window
             FO_RetireGrenTimer(self);
         } else {
@@ -1278,19 +1290,31 @@ void () FO_ThrowGrenade = {
     // showed the grenade leaving the hand and then blowing up in it.
     // blast_cmd_due is heat on the chain, stamped at the prime.
     float throwtime = time;
-    float late_edge = timer.blast_cmd_due ? timer.blast_cmd_due : timer.heat;
 
     // We do not allow throwing within the 0.8s, or the last 0.1s.  The former
     // is a priming time, the latter is so that client side knockback will be
     // able to reliably predict whether a grenade was held (e.g. gren jump) or
     // thrown up to ~200ms ping.
+    //
+    // The prime window on the chain too, where last_prime is the prime: the
+    // test FO_ReleaseLatched and the client (CanThrowGrenade) apply.  Whether
+    // the timer's think has reached 0.8 is the same instant on the world
+    // clock, a skew and a frame from it, and a throw pressed between the two
+    // went out here a command before the one the client holds it for.  A
+    // caltrop canister is the timer's own to release.
     float early = timer.nextthink < timer.heat;
-    float late = throwtime > late_edge - 0.1;
+    if (timer.weapon != GREN_CALTROP && self.last_prime)
+        early = (throwtime < self.last_prime + 0.8);
+    float late = throwtime > FO_GrenThrowEdge(timer);
     if (IsClownMode(CLOWN_SPAM_GRENADES) || (!early && !late)) {
         FO_SpawnThrownGrenade(timer, 0);   // the release itself
         FO_RetireGrenTimer(timer);
     } else if (early) {
-        // GRENTHROWING stays set: FO_GrenadeThink spawns the throw at 0.8.
+        // GRENTHROWING stays set: the first command past 0.8 releases it
+        // (FO_ReleaseLatched).  The timer polls for a latch only from its
+        // think at 0.8, so one made after that think sets it polling again.
+        if (timer.nextthink >= timer.heat)
+            timer.nextthink = RealTime() + GREN_BACKSTOP_POLL;
     } else {
         // Refused, and it goes off in the hand.  Not a latch: PlayerGren_Apply
         // returns on GRENTHROWING, so leaving it set handed the held blast to

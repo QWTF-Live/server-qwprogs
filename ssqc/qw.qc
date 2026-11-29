@@ -876,7 +876,7 @@ void FO_RetireGrenTimer(entity timer);
 .float gren_death_hold;
 void FO_HoldGrenAtDeath();
 void FO_EndGrenHold(entity p);
-void FO_GhostReleaseLatched();
+void FO_ReleaseLatched();
 float Ghost_HoldUntil(entity p);
 .float last_throw;
 .float last_prime;

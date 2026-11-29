@@ -1736,7 +1736,6 @@ void WP_Frame() {
     WP_CheckReloadFinished();
     WP_Impulse();
     WP_ExplodeGren();
-    W_ThrowGren(FALSE);
 
     float is_attack = 0;
 
@@ -1747,6 +1746,10 @@ void WP_Frame() {
 
     if (is_attack)
         WP_Attack();
+
+    // A latched throw is released after the weapon frame, as FO_ReleaseLatched
+    // runs after PlayerPostThinkAlive: the two draw on PRNG_WEAP in that order.
+    W_ThrowGren(FALSE);
 
     WP_Sniper_UpdateSight();
 }

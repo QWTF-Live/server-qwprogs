@@ -3055,6 +3055,12 @@ float WP_ClientThink() {
 
     WP_UpdateViewModel();
     WP_PreviewSentry();
+
+    // This entity must still run prediction even when the weapon is hidden.
+    // Health can reach zero between throttled viewmodel refreshes.
+    if (getstatf(STAT_HEALTH) <= 0 && getstatf(STAT_TEAMNO) > 0 &&
+        !getplayerkeyfloat(player_localnum, "*spectator") && !isdemo())
+        return PREDRAW_NEXT;
     return PREDRAW_AUTOADD;
 }
 

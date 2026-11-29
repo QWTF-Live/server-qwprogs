@@ -1712,6 +1712,10 @@ void WP_Attack();
 void WP_ExplodeGren();
 DEFCVAR_FLOAT(cl_crossx, 0);
 
+// The command's own clock while a think runs warped to an earlier one (0
+// outside): what the server's real time inside the warp is taken against.
+static float wp_warp_cmd_clock;
+
 void WP_Frame() {
     if (!game_state.is_alive) {
         pstate_pred.current_slot = SlotNull;
@@ -1724,7 +1728,9 @@ void WP_Frame() {
 
         pstate_pred.server_time = pstate_pred.client_nextthink;
         pstate_pred.client_nextthink = 0;
+        wp_warp_cmd_clock = held_time;
         WP_AnimateModel();
+        wp_warp_cmd_clock = 0;
         pstate_pred.server_time = held_time;
     }
 
@@ -2027,7 +2033,12 @@ entity PP_CreateProjectile(int fpp_type, vector org, float cp_flags=0) {
   float stamp_anchor = pstate_pred.pmove.cmd_servertime;
   if (tf_config.cmd_time && stamp_anchor > 0) {
       float chain = pstate_pred.server_time;
-      float real_time = chain;
+      // The server's real time is the command's (RealTime() inside its think
+      // warp is the world under the command, not under the think): from a
+      // fire-in-anim weapon's think, the chain here is the think's, earlier by
+      // up to a frame, and an assault cannon shot on a LAN -- no credit, so
+      // capped -- started that much early (over 21 ms on a quarter of shots).
+      float real_time = wp_warp_cmd_clock ? wp_warp_cmd_clock : chain;
       if (PM_Enabled())
           real_time -= pstate_pred.pmove.cmd_clock_skew;
       float age_ms = (chain - stamp_anchor) * 1000;
@@ -2572,7 +2583,19 @@ float PredProjectile_MatchProjectile() {
 
         Phys_Advance(proj, get_phys_time(self), PHYSF_CONSUME_ALL);
 
-        float d = vlen(proj.origin - self.origin);
+        // Compared at one clock, the earlier of the two.  Either can be ahead
+        // of the clock we draw on: ours starts on the command's stamp, and the
+        // server's arrives where the server took it, on to its firing
+        // command's clock (an assault cannon pellet, up to 50 ms past ours:
+        // 119u apart unpaired, both drawn).  A straight flier is back along
+        // its line from there.
+        float tc = min(proj.phys_time, self.phys_time);
+        vector at = proj.origin, sat = self.origin;
+        if (proj.movetype == MOVETYPE_FLY || proj.movetype == MOVETYPE_FLYMISSILE) {
+            at -= proj.velocity * (proj.phys_time - tc);
+            sat -= self.velocity * (self.phys_time - tc);
+        }
+        float d = vlen(at - sat);
         if (!best || d < best) {
             best = d;
             match = proj;
@@ -2586,6 +2609,19 @@ float PredProjectile_MatchProjectile() {
 
         if (FPP_IsGrenade(self.fpp.index))
             self.angles = match.angles;
+
+        // It replaces ours, drawn from the clock we draw on or, before the
+        // shot's start, held there.  The server copy reached its own clock
+        // alive along a straight line, so back along it to the later of those
+        // -- never further, or it lands behind the muzzle and its next trace
+        // starts there (a LAN shot, 65 ms: 195u).
+        float keep_at = max(get_phys_time(self), match.phys_time);
+        if (keep_at < self.phys_time &&
+            (self.movetype == MOVETYPE_FLY || self.movetype == MOVETYPE_FLYMISSILE)) {
+            self.origin -= self.velocity * (self.phys_time - keep_at);
+            self.phys_time = keep_at;
+            setorigin(self, self.origin);
+        }
 
         if (CVARF(wpp_debug) & 1)
             PredProjectile_DebugMatch(match, self);
@@ -2632,10 +2668,11 @@ void InitProjectileEnt(float sendflags) {
                  FPP_Name(self.fpp.index), (float)(self.owner_entnum == player_localentnum),
                  self.phys_time, ptime, (ptime - self.phys_time) * 1000,
                  pstate_server.server_time, time);
-    if (ptime > self.phys_time /* from server */)
+    if (ptime > self.phys_time /* from server */) {
         Phys_Advance(self, ptime, PHYSF_CONSUME_ALL);
-    else
+    } else {
         setorigin(self, self.origin);
+    }
 
     float simto = max(self.forward_knock, self.fpp.expires_at);
     if (PM_Enabled())

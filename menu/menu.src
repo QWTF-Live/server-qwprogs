@@ -1,5 +1,6 @@
 #pragma target fte_5768
 #pragma optimise 3
+#pragma optimise no-cj
 #pragma flag enable subscope
 
 #pragma progs_dat "../menu.dat"

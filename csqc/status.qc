@@ -1281,7 +1281,7 @@ var FO_Hud_Panel Hud_Panels[] = {
     {HUDP_PING, "ping", "Ping",           '4 15',    '120 12',  1,1.4,0,0,0, drawTextPanel, getPingPanelText, 0, HUD_SNAP_TOP_RIGHT},
     {HUDP_DISPCAM, "dispcam", "DispCam",    '10 50',   '150 84', 1,   0,1,0,1, drawSimplePanel, {return "";}, 1},
     {HUDP_RACETIMER, "racetimer", "Race Clock", '0 28',  '220 64', 1,1,1,0,0, drawRaceClock, {return "";}, 0, HUD_SNAP_TOP_CENTER},
-    {HUDP_RACE_SPLITS, "racesplits", "Race Splits", '-8 -40', '300 140', 1,1,1,0,0, drawRaceSplits, {return "";}, 0, HUD_SNAP_VCENTER_RIGHT},
+    {HUDP_RACE_SPLITS, "racesplits", "Race Splits", '0 28', '300 140', 1,1,1,0,0, drawRaceSplits, {return "";}, 0, HUD_SNAP_TOP_RIGHT},
     {HUDP_RACE_BOARD, "raceboard", "Race Board", '0 -20', '260 150', 1,1,1,0,0, drawRaceBoard, {return "";}, 0, HUD_SNAP_VCENTER_CENTER},
     {HUDP_RACE_CARD, "racecard", "Race Card", '0 40', '240 160', 1,1,1,0,0, drawRaceCard, {return "";}, 0, HUD_SNAP_VCENTER_CENTER},
     {HUDP_RACE_PODIUM, "racepodium", "Race PB and Podium", '0 28', '120 86', 1,1,1,0,0, drawRacePodium, {return "";}, 0, HUD_SNAP_TOP_LEFT},

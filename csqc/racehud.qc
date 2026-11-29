@@ -59,9 +59,7 @@ void(PanelID panelid, string text) drawRaceSplits = {
     vector sz = '8 8' * ts, ssz = '6 6' * ts;
     float lh = 11 * ts;
     float ref = Race_RefRow();
-    drawfill(pos, [size_x, lh * (ncp + 1) + 4 * ts], '0 0 0', 0.35, 0);
     string head = ref >= 0 ? strcat("vs ", Race_RowLabel(ref)) : "splits";
-    drawstring(pos + [4, 2] * ts, head, sz, ref >= 0 ? Race_RowColour(ref) : MENU_TEXT_2, 1, 0);
 
     // The other ghosts shown: podium places with a ghost, and the PB.
     float oth[4], no = 0;
@@ -73,11 +71,44 @@ void(PanelID panelid, string text) drawRaceSplits = {
     if (ref != RCR_PB && rcr_pb_us && race_cl_slots[RACE_SLOT_PB] > 0)
         oth[no++] = RCR_PB;
 
+    // Sized to what it draws, against the panel's right edge, the same
+    // padding either side: the reference column only once a row has one, the
+    // others' deltas as wide as the widest row of them.
+    float pad = 4 * ts, numw = 14 * ts, gap = 6 * ts;
+    float timew = stringwidth("0:00.000", FALSE, sz);
+    float refw = 0, othw = 0;
+    for (float j = 0; j < ncp; j++) {
+        float tk = (j < race_cl_nsplit);
+        int rj = Race_RowSplit(ref, j);
+        if (rj)
+            refw = max(refw, stringwidth(tk ? Race_FormatDelta((race_cl_splits[j] - rj) / 1000)
+                                            : Race_FormatUs(rj), FALSE, sz));
+        float ow_row = 0;
+        for (float q = 0; q < no && tk; q++) {
+            int oj = Race_RowSplit(oth[q], j);
+            if (oj)
+                ow_row += 3 * ts + stringwidth(Race_FormatDelta((race_cl_splits[j] - oj) / 1000), FALSE, ssz);
+        }
+        othw = max(othw, ow_row);
+    }
+    float cw = numw + timew;
+    if (refw)
+        cw += gap + refw;
+    if (othw)
+        cw += 1 * ts + othw;
+    cw = max(cw, stringwidth(head, FALSE, sz));
+    float bw = min(size_x, cw + 2 * pad);
+    float x0 = pos_x + size_x - bw;
+    float xend = x0 + bw - pad;
+
+    drawfill([x0, pos_y], [bw, lh * (ncp + 1) + 4 * ts], '0 0 0', 0.35, 0);
+    drawstring([x0 + pad, pos_y + 2 * ts], head, sz, ref >= 0 ? Race_RowColour(ref) : MENU_TEXT_2, 1, 0);
+
     float next = Race_NextCP();
     float now_ms = Race_ViewMs();
     for (float i = 0; i < ncp; i++) {
         float y = pos_y + lh * (i + 1) + 2 * ts;
-        float x = pos_x + 4 * ts;
+        float x = x0 + pad;
         float taken = (i < race_cl_nsplit);
         vector col = taken ? MENU_TEXT_1 : MENU_TEXT_2;
         drawstring([x, y], sprintf("%d", i + 1), sz, col, 1, 0);
@@ -89,8 +120,8 @@ void(PanelID panelid, string text) drawRaceSplits = {
             st = Race_FormatUs(mine);
         else if (i == next && phase == RACE_RUNNING)
             st = Race_FormatMs(now_ms);
-        drawstring([x + 18 * ts, y], st, sz, col, taken ? 1 : 0.6, 0);
-        float rx = x + 150 * ts;
+        drawstring([x + numw, y], st, sz, col, taken ? 1 : 0.6, 0);
+        float rx = min(x + numw + timew + (refw ? gap + refw : 0), xend);
         int rs = Race_RowSplit(ref, i);
         if (taken && rs) {
             float d = (mine - rs) / 1000;
@@ -105,7 +136,7 @@ void(PanelID panelid, string text) drawRaceSplits = {
                 continue;
             string od = Race_FormatDelta((mine - os) / 1000);
             float ow = stringwidth(od, FALSE, ssz);
-            if (ox + ow > pos_x + size_x - 2 * ts)
+            if (ox + ow > xend)
                 break;      // as many as fit; widen the panel for more
             drawstring([ox, y + 1 * ts], od, ssz, Race_RowColour(oth[k]), 0.9, 0);
             ox += ow + 3 * ts;

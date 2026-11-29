@@ -593,7 +593,8 @@ static void Race_DeriveCap() {
         if (flag.team_no != 1 || !flag.goal_no)
             continue;
         for (entity cap = find(world, classname, "info_tfgoal"); cap; cap = find(cap, classname, "info_tfgoal")) {
-            if (cap.team_no != 1 || cap.items_allowed != flag.goal_no)
+            // No team_no is any team's (2fort5r's capture points).
+            if ((cap.team_no && cap.team_no != 1) || cap.items_allowed != flag.goal_no)
                 continue;
             float c = Race_NewCourse("cap");
             if (c < 0)

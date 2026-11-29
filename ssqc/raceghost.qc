@@ -709,12 +709,59 @@ static float RG_ReadNext(entity g) {
     return FALSE;
 }
 
+// The showcase's gold path: the samples read so far this pass, for its body
+// (race.qc), which has to be where the ghost is drawn, RG_LEAD_MS behind the
+// read.  A ring: the lead is far shorter than it.
+const float RGS_N = 256;
+static float rgs_t[RGS_N], rgs_fl[RGS_N];
+static vector rgs_o[RGS_N];
+static float rgs_n;
+static entity rgs_ghost;        // the showcase's ghost, whose path this is
+
+// Where the showcase ghost is at run time ms, between the samples around it;
+// `jumped` when a discontinuity (a teleport) lies after `since`.  FALSE with
+// no sample at or before ms still in the ring.
+float RG_ShowAt(float since, float ms, __out vector o, __out float jumped) {
+    jumped = FALSE;
+    if (!rgs_n)
+        return FALSE;
+    float i = rgs_n - 1;
+    float oldest = max(0, rgs_n - RGS_N);
+    while (i > oldest && rgs_t[i % RGS_N] > ms) {
+        if ((rgs_fl[i % RGS_N] & RTL_FL_DISCONT) && rgs_t[i % RGS_N] > since)
+            jumped = TRUE;
+        i--;
+    }
+    float a = i % RGS_N;
+    if (rgs_t[a] > ms)
+        return FALSE;
+    if ((rgs_fl[a] & RTL_FL_DISCONT) && rgs_t[a] > since)
+        jumped = TRUE;
+    o = rgs_o[a];
+    if (i + 1 < rgs_n) {
+        float b = (i + 1) % RGS_N;
+        if (!(rgs_fl[b] & RTL_FL_DISCONT) && rgs_t[b] > rgs_t[a])
+            o += (rgs_o[b] - rgs_o[a]) * ((ms - rgs_t[a]) / (rgs_t[b] - rgs_t[a]));
+    }
+    return TRUE;
+}
+
+static void RGS_Push(RG_Reader *r) {
+    float k = rgs_n % RGS_N;
+    rgs_t[k] = r->t;
+    rgs_fl[k] = r->fl;
+    rgs_o[k] = [r->x, r->y, r->z] * (1 / 8);
+    rgs_n++;
+}
+
 static void RG_Apply(entity g) {
     RG_Reader *r = g.rg_r;
     RTL_State *s = r->rs;
     r->t = s->t; r->x = s->x; r->y = s->y; r->z = s->z;
     r->p = s->p; r->yaw = s->yaw; r->fl = s->fl;
     r->have_next = FALSE;
+    if (g == rgs_ghost)
+        RGS_Push(r);
     float k = r->seq % RG_NSEND;
     r->seq++;
     r->st[k] = r->t; r->sx[k] = r->x; r->sy[k] = r->y; r->sz[k] = r->z;
@@ -842,6 +889,8 @@ static entity RG_Open(float slot, string stem, string name, string tfl, int time
 
 void RG_Stop() {
     RGP_Free();
+    rgs_n = 0;
+    rgs_ghost = world;
     while (rg_nghost > 0) {
         entity g = rg_ghost[rg_nghost - 1];
         RG_Unlist(rg_nghost - 1);
@@ -947,7 +996,12 @@ float RG_StartShow(string slug, float rev, float cls, float gen) {
     RG_Begin(slug, rev, cls, gen, TRUE);
     if (!RG_FindRow(slug, rev, cls))
         return FALSE;
-    return RG_Open(RACE_SLOT_GOLD, rg_stem, rg_name, rb_tfl[RG_BoardRow(1)], rg_time_us, cls, gen, world) != world;
+    entity g = RG_Open(RACE_SLOT_GOLD, rg_stem, rg_name, rb_tfl[RG_BoardRow(1)], rg_time_us, cls, gen, world);
+    if (!g)
+        return FALSE;
+    rgs_ghost = g;
+    RGS_Push(g.rg_r);  // the t = 0 pose RG_Open applied
+    return TRUE;
 }
 
 // Read one ghost up to the clock: at most `budget` samples, so none in the

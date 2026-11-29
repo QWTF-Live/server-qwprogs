@@ -1765,9 +1765,78 @@ static void Race_UpdateDelta(entity p) {
 }
 
 // ---------------------------------------------------------------- idle showcase
+// The showcase's body: with nobody racing, the ghost opens what its racer
+// opened.  Each frame it sweeps from where it was to where the ghost is
+// drawn, and every door trigger field and button that sweep meets is touched
+// as the racer touched it: a blue player of the run's class.  Nothing else
+// reacts to it -- the flag stays the one drawn on the ghost (8.3) -- and it
+// is a player only for the length of each touch, so nothing that looks for
+// players finds it.  The world restore before the next pass, or before a
+// racer's hold, puts back everything it moved.
+void() door_trigger_touch;
+void() button_touch;
+const float RACE_BODY_MAX = 128;
+static entity race_body;
+static entity race_body_ent[RACE_BODY_MAX];
+static float race_body_n, race_body_ms, race_body_acted, race_show_cls;
+static vector race_body_at;
+
+static void Race_BodyStart(float cls) {
+    race_show_cls = cls;
+    race_body_ms = -1;
+    race_body_n = 0;
+    for (entity e = nextent(world); e && race_body_n < RACE_BODY_MAX; e = nextent(e))
+        if (e.touch == door_trigger_touch || e.touch == button_touch)
+            race_body_ent[race_body_n++] = e;
+}
+
+static void Race_BodyTouch(entity e, vector o) {
+    entity b = race_body;
+    if (!b) {
+        b = race_body = spawn();
+        b.solid = SOLID_NOT;
+    }
+    b.classname = "player";
+    b.health = 100;
+    b.playerclass = race_show_cls;
+    b.team_no = 1;
+    setorigin(b, o);
+    setsize(b, VEC_HULL_MIN, VEC_HULL_MAX);
+    entity os = self, oo = other, oa = activator;
+    self = e;
+    other = b;
+    e.touch();
+    self = os;
+    other = oo;
+    activator = oa;
+    b.classname = "race_internal";
+    race_body_acted = TRUE;
+}
+
+static void Race_BodyFrame(float ms) {
+    vector o;
+    float jumped;
+    if (!RG_ShowAt(race_body_ms, ms, o, jumped))
+        return;
+    vector from = (race_body_ms < 0 || jumped) ? o : race_body_at;
+    race_body_ms = ms;
+    race_body_at = o;
+    for (float i = 0; i < race_body_n; i++) {
+        entity e = race_body_ent[i];
+        if (wasfreed(e) || e.solid == SOLID_NOT)
+            continue;
+        vector bmin, bmax;
+        float grow;
+        Race_TouchBox(e, bmin, bmax, grow);
+        if (Race_SweepFraction(from, o, VEC_HULL_MIN, VEC_HULL_MAX, bmin, bmax, grow) >= 0)
+            Race_BodyTouch(e, o);
+    }
+}
+
 static void Race_ShowStop() {
     if (!race_show)
         return;
+    race_body_ms = -1;
     race_show = race_show_end_at = 0;
     race_stat_show = 0;
     race_stat_state = RACE_NONE;
@@ -1789,11 +1858,17 @@ static float Race_ShowStart() {
     }
     if (!best)
         return FALSE;
+    if (race_body_acted) {
+        WS_Restore();
+        team1score = team2score = team3score = team4score = 0;
+        race_body_acted = FALSE;
+    }
     Race_GhostFlag(c);
     race_gen_counter = (race_gen_counter + 1) & 255;
     if (!RG_StartShow(rc_slug[c], rc_rev[c], best, race_gen_counter))
         return FALSE;
     race_show = TRUE;
+    Race_BodyStart(best);
     race_show_t0 = time + RACE_SHOW_PREROLL_S;
     race_show_end_at = 0;
     race_log("race: showcase %s %s %s\n", rc_slug[c], rg_name, Race_FormatUs(rg_time_us));
@@ -1820,6 +1895,8 @@ static void Race_ShowFrame() {
         return;     // the next pass starts next frame
     }
     RG_Frame(max(0, ms) + RG_LEAD_MS);
+    if (ms >= 0 && !race_show_end_at)
+        Race_BodyFrame(ms);
     race_stat_show = 1;
     race_stat_delta = RACE_DELTA_NONE;
     if (race_show_end_at) {

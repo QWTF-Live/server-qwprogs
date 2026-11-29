@@ -1563,8 +1563,6 @@ float PP_SendEntity(entity to_player, float sendmask) {
             sendflags |= FOPP_EXPIRY;
         if (FPP_Get(self.fpp.index)->movetype != self.movetype)
             sendflags |= FOPP_MOVETYPE;
-        if (self.has_cmd_base)
-            sendflags |= FOPP_CMDBASE;
         // A statement about the owner's own command chain, so nobody else is
         // sent it.  Set at the spawn, which is before the first update, so the
         // INIT carries it and no later update has to.
@@ -1584,6 +1582,13 @@ float PP_SendEntity(entity to_player, float sendmask) {
         phys_base = self.s_time;
         cmd_base = self.fire_cmd_time;
     }
+    // Only to a viewer the projectile took a reading for (Proj_StampViewers).
+    // One who was not a player when it appeared has none: sent as a base, that
+    // zero puts their copy the whole of the server clock ahead of its flight.
+    // Without it they date the flight and the blast from the world clock, as
+    // Knock_Defer does for them.
+    if ((sendflags & FOPP_INIT) && cmd_base)
+        sendflags |= FOPP_CMDBASE;
 
     // Outside the INIT block on purpose.  forward_knock is only set at impact,
     // and a projectile that lived long enough to be sent once before then takes
@@ -1633,23 +1638,23 @@ void EntUpdate_Projectile(float isnew) {
     }
 
 #ifdef CSQC
-    if (sendflags & FOPP_INIT)
+    if (sendflags & FOPP_INIT) {
         self.src_is_player = (sendflags & FOPP_SRCPLAYER) ? TRUE : FALSE;
-    if (sendflags & FOPP_INIT)
-        self.has_fire_clock = (sendflags & FOPP_FIRECLOCK) != 0;
+        self.has_fire_clock = (sendflags & FOPP_FIRECLOCK) ? TRUE : FALSE;
+    }
 #endif
 
     if (sendflags & FOPP_TRACE) {
 #ifdef SSQC
         float owner_flags = self.owner.classname == "player" ? PTC_PLAYER : 0;
-        if (self.has_cmd_base) owner_flags |= PTC_CMDBASE;
         if ((owner_flags & PTC_PLAYER) && to_player == self.owner && self.fire_cmd_time &&
-            RewindFlagEnabled(REWIND_FORWARD_PROJ_SELFKNOCK) &&
-            (self.fpp.index == FPP_ROCKET || self.fpp.index == FPP_INCENDIARY)) {
+            Proj_SelfKnockForwarded(self)) {
             owner_flags |= PTC_FIRECLOCK | PTC_KNOCKLEAD;
             phys_base = self.s_time;
             cmd_base = self.fire_cmd_time;
         }
+        if (cmd_base)   // as FOPP_CMDBASE: no reading, no base
+            owner_flags |= PTC_CMDBASE;
 #else
         float owner_num, owner_flags, phys_base, cmd_base;
         float knock_lead = 0;

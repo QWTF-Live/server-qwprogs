@@ -458,11 +458,16 @@ void Phys_Sim(entity e, float target_time = 0) {
         return;
     e.phys_sim_last = target_time;
 
+    // Everything the integrator moves.  A grenade that comes to rest inside
+    // the simulation is stopped spinning there (Phys_Adv_Bounce), which the
+    // real one in flight must not inherit.
     float held_phys_time = e.phys_time;
     vector held_org = e.origin;
     vector held_vel = e.velocity;
     vector held_angles = e.angles;
+    vector held_avel = e.avelocity;
     float held_flags = e.flags;
+    entity held_ground = e.groundentity;
 
     Phys_Advance(e, target_time, PHYSF_SIM | PHYSF_CONSUME_ALL);
 
@@ -474,7 +479,9 @@ void Phys_Sim(entity e, float target_time = 0) {
     e.origin = held_org;
     e.velocity = held_vel;
     e.angles = held_angles;
+    e.avelocity = held_avel;
     e.flags = held_flags;
+    e.groundentity = held_ground;
 }
 #endif
 #undef dot

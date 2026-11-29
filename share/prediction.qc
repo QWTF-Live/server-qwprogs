@@ -2103,6 +2103,14 @@ struct ProjectResult {
     float dynamic_ms;
 };
 
+// Whether a hand grenade's server copy starts back on the throwing command,
+// as Forward_ProjectOffset credits it (GREN1_CREDIT_MAX_MS): then a predicted
+// throw can show its grenade before the server's arrives, and the client
+// predicts that grenade's prime, throw and flight.  Grenade 1 alone.
+float FO_GrenRewound(int playerclass, int gren_type) {
+    return FO_IsGren1(playerclass, gren_type);
+}
+
 ProjectResult Forward_ProjectOffset(int fpp_type, float ping, float gren1 = FALSE) {
     float max_ping_credit = max_rewind_credit_ms(fpp_type);
     float ping_floor = 0;

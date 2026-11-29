@@ -857,12 +857,10 @@ static void WP_ChangeIfQueued() {
 }
 
 
-DEFCVAR_FLOAT(fo_beta_local_grenade, 0);
-
+// Priming is predicted for a grenade the server credits (FO_GrenRewound), so
+// its throw has a copy to show; any other stays primed by the server's word, as
+// it always was, and a throw of it predicts the hand and the sound alone.
 void WP_HandleGrenadeInputs() {
-    if (!CVARF(fo_beta_local_grenade))
-        return;
-
     float clear_impulse = TRUE;
 
     switch (pstate_pred.impulse) {
@@ -1446,9 +1444,6 @@ void WP_Impulse() {
                     pstate_pred.playerclass, CurrentSlot(), TRUE);
             break;
 
-        case TF_GRENADE_T:
-            W_ThrowGren(TRUE);
-            break;
 
         case TF_DETPACK:
         case TF_DETPACK_5:
@@ -2238,6 +2233,8 @@ CsGrenTimer ParseGrenPrimed(float grentype, float explodes_at,
 static void W_PrimeGren(float index) {
     if (!game_state.is_alive || getstatf(STAT_NOFIRE))
         return;
+    if (!FO_GrenRewound(pstate_pred.playerclass, FO_ClassGren(pstate_pred.playerclass, index - 1)->id))
+        return;
 
     if (pstate_pred.tfstate & TFSTATE_GREN_MASK_PRIMED)
         return;
@@ -2370,6 +2367,13 @@ static void W_ThrowGren(float is_throw) {
         return;
     }
 
+    // Feigned, the server keeps a pressed throw in hand (ImpulseAllowed,
+    // TeamFortress_PrimeThrowGrenade); one latched before the feign still goes.
+    if (is_throw && (pstate_pred.tfstate & TFSTATE_FEIGNED)) {
+        GrenDecline(6);
+        return;
+    }
+
     if (pstate_pred.tfstate & TFSTATE_GREN_MASK_PRIMED == 0) {
         if (is_throw) GrenDecline(2);   // nothing primed to throw
         return;
@@ -2398,7 +2402,7 @@ static void W_ThrowGren(float is_throw) {
                  pstate_pred.last_prime + 0.8, PM_Org(), (float)clientcommandframe);
         rj_cmd_trace_until_seq = clientcommandframe + 12;
         gren_decline = 0;
-        if (FO_IsGren1(pstate_pred.playerclass, gren_type)) {
+        if (FO_GrenRewound(pstate_pred.playerclass, gren_type)) {
             // Where the server spawns it: the thrower's origin on this command
             // (FO_SpawnThrownGrenade does setorigin(proj, user.origin)).
             entity gren = PP_CreateProjectile(FPP_HANDGRENADE, PM_Org(), CP_GREN1);
@@ -2812,9 +2816,8 @@ static void WP_GrenadeTimers() {
             if (!srv.test_flag(FL_GT_LOCAL) && (CVARF(fo_grentimer_debug) & 2))
                 printf("Warning: local grenade mismatch! %0.3f %0.3f\n", server_exp, srv.raw_expiry());
             srv.clear_flag(FL_GT_LOCAL);
-            // Sound sync below not yet working well.
-            srv.adj_sync(server_exp - srv.raw_expiry(),
-                         CVARF(fo_beta_local_grenade) == 2);
+            // The key later matches go by; the countdown keeps its own end.
+            srv.adj_sync(server_exp - srv.raw_expiry());
         }
     }
 

@@ -738,17 +738,10 @@ class CsGrenTimer {
     };
     nonvirtual void() StartSound;
 
-    nonvirtual void(float offset, float adj_sound) adj_sync {
-      // The raw expiry is the key Match() finds this timer by from here on,
-      // so it takes the server's value whether or not a sound is running.
+    nonvirtual void(float offset) adj_sync {
+      // The raw expiry is the key Match() finds this timer by from here on;
+      // a running sound keeps the expiry it started with.
       raw_expires_at_ += offset;
-
-      if (!playing_)
-          return;
-      if (adj_sound) {  // Not yet working well
-          expires_at_ += offset;
-          StartSound();
-      }
     };
 
     static float next_index_;

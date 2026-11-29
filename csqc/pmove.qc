@@ -70,7 +70,7 @@ static struct {
     float errortime;
     float errorspan;   // how long this particular error is being glided over
 
-    float step, steptime, step_oldz;
+    float step, steptime, step_oldz, step_prevz;
 
     vector vieworg;
 } pm;
@@ -3144,7 +3144,7 @@ static void PM_SetEnabled(float enabled) {
         return;
 
     pm.errortime = pm.steptime = pm.errorspan = 0;
-    pm.step_oldz = pm.ent.origin_z;
+    pm.step_oldz = pm.step_prevz = pm.ent.origin_z;
     PM_LerpReset();
 }
 
@@ -3306,6 +3306,11 @@ static void PM_UpdateError() {
         // the error already carries the view back to it: counted twice, a
         // correction threw the view its whole size the wrong way first.
         PM_LerpShift(err);
+        // The step smoothing's references are heights on that lineage too:
+        // left there, a correction upward reads as a step climbed and the
+        // view is pulled down for it a second time.
+        pm.step_oldz -= err_z;
+        pm.step_prevz -= err_z;
 
         if (vlen(pm.error) > 1) {
             pm.errorspan = ErrorSpan(pm.error);
@@ -3677,7 +3682,8 @@ static void PM_UpdateLocalMovement() {
 
     // Smooth stair stepping.  Modelled on Quake's V_CalcRefdef: step_oldz lags
     // the true z, ramping up at STEP_RAMP units/sec and never trailing by more
-    // than STEP_MAX_LAG, for *any* upward movement while on ground.
+    // than STEP_MAX_LAG, for *any* upward movement while on ground, and for a
+    // step climbed in the air.
     //
     // The previous form only fired for a discrete 8..24 unit jump with
     // velocity_z exactly zero, and did nothing at all outside that window --
@@ -3685,17 +3691,23 @@ static void PM_UpdateLocalMovement() {
     // two steps taken between render frames, or any residual vertical velocity
     // failing the exact compare all stepped hard.  pm.steptime is now simply
     // the last frame's time.
-    float step_dt = min(max(time - pm.steptime, 0), 0.25);
-    pm.steptime = time;
+    //
+    // On cltime, the clock the eye is drawn on: `time` is the engine's lerp
+    // between the last two packets and holds still while one is late, when
+    // the air test below would take a frame of plain rising for a step.
+    float step_dt = min(max(cltime - pm.steptime, 0), 0.25);
+    pm.steptime = cltime;
 
     // A lift's own climb is not a step.  The smoothing ramps any rise on the
     // ground at STEP_RAMP, slower than a plat moves, so riding one left the
     // view a full STEP_MAX_LAG under the eye; move its reference with the lift
-    // and only what the rider does on it is smoothed.
+    // and only what the rider does on it is smoothed.  While standing on it:
+    // a rider in the air is not carried, and the reference kept through a
+    // jump would sink with a lift going down.
     static float ride_view_z, ride_view_ok;
     float ride_now = pm.riding && PM_RideFrameKnown();
     vector lift = ride_now ? PM_RidePos(pm.interp_t) : '0 0 0';
-    if (ride_now && ride_view_ok)
+    if (ride_now && ride_view_ok && PM_onground())
         pm.step_oldz += lift_z - ride_view_z;
     ride_view_z = lift_z;
     ride_view_ok = ride_now;
@@ -3709,10 +3721,24 @@ static void PM_UpdateLocalMovement() {
             pm.step_oldz = org_z - STEP_MAX_LAG;
 
         pm.step = pm.step_oldz - org_z;  // <= 0: pulls the view down
+    } else if (!PM_onground() && fabs(org_z - pm.step_prevz) < 64) {
+        // In the air the eye moves with its velocity; a rise past that is a
+        // step the move climbed (pm_airstep), up to a whole step in one
+        // command.  Resetting here, as the engine's crouch smoothing does,
+        // snapped the view up on every stair hopped (12-16u a frame on 16u
+        // steps), and any lag from a ground step snapped out at take-off.
+        float rise = org_z - pm.step_prevz - pm.ent.velocity_z * step_dt;
+        pm.step_oldz += org_z - pm.step_prevz - (rise > 1 ? rise : 0) + step_dt * STEP_RAMP;
+        if (pm.step_oldz > org_z)
+            pm.step_oldz = org_z;
+        if (org_z - pm.step_oldz > STEP_MAX_LAG)
+            pm.step_oldz = org_z - STEP_MAX_LAG;
+        pm.step = pm.step_oldz - org_z;
     } else {
         pm.step_oldz = org_z;
         pm.step = 0;
     }
+    pm.step_prevz = org_z;
 
     float viewheight = CVARF(v_viewheight);
     if (viewheight < -7)

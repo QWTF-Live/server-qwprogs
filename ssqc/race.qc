@@ -3,7 +3,13 @@
 // keeps the slot until they leave it (unrace, spectate, disconnect).
 //
 //   localinfo race on              the mode; Race_Init checks its preconditions
-//   localinfo race_server_id <id>  the server's name in run keys (required)
+//   localinfo race_server_id <id>  the server's name in run keys; by default
+//                                  <host>-<shard>, from sv_serverip and the
+//                                  shard tf-shard names (phx-race)
+//
+// Each map start writes race/server (the id).  The updater takes that as the
+// cue to push what is left in race/out/ and pull the board mirror into
+// race/in/; it pushes a run on its .key, and pulls again after a claim.
 //
 // Courses: a derived `cap` (first blue spawn -> red's flag -> the capture
 // point that takes it) and any in race/in/<map>/courses.txt (line form below).
@@ -756,6 +762,45 @@ static void Race_Refuse() {
     login_required = (CF_GetSetting("quadmode", "quadmode", "off") || CF_GetSetting("pug", "pug", "off"));
 }
 
+// The server's name in run keys and claims: [a-z0-9-], at most 24 (the web
+// app's limit).  localinfo race_server_id, else the first label of
+// sv_serverip's host and the shard: phx.qwtf.live:27505 + race -> phx-race.
+static string Race_ServerId() {
+    string id = strtolower(CF_GetSettingRaw("race_server_id", "race_server_id", ""));
+    if (id == "") {
+        string host = cvar_string("sv_serverip");
+        float dot = strstrofs(host, ".");
+        float colon = strstrofs(host, ":");
+        if (dot >= 0)
+            host = substring(host, 0, dot);
+        else if (colon >= 0)
+            host = substring(host, 0, colon);
+        string shard = infokey(world, "shard");
+        if (host == "" || shard == "")
+            return "";
+        id = strtolower(strcat(host, "-", shard));
+    }
+    if (strlen(id) > 24)
+        return "";
+    for (float i = 0; i < strlen(id); i++) {
+        float c = str2chr(id, i);
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45))
+            return "";
+    }
+    return id;
+}
+
+// race/server, rewritten each map start: the updater's cue (see the top).
+static void Race_SignalUpdater() {
+    filestream fh = fopen("race/server", FILE_WRITE);
+    if (fh < 0) {
+        race_log("race: cannot write race/server\n");
+        return;
+    }
+    fputs(fh, strcat(race_server_id, "\n"));
+    fclose(fh);
+}
+
 // From WorldSpawnPost: localinfo directly, as login_required does, because
 // the mode globals in client.qc are only set when the first client connects.
 void Race_Init() {
@@ -768,15 +813,16 @@ void Race_Init() {
         race_refused = "sv_bigcoords must be 1";
     else if (!tf_config.cmd_time)
         race_refused = "the command clock (cmd_time) is off";
-    else if (CF_GetSettingRaw("race_server_id", "race_server_id", "") == "")
-        race_refused = "localinfo race_server_id is not set";
+    else if (Race_ServerId() == "")
+        race_refused = "no server id: set localinfo race_server_id, or sv_serverip and localinfo shard";
     if (race_refused != "") {
         race_log("race: not started: %s\n", race_refused);
         race_refused = strzone(race_refused);
         Race_Refuse();
         return;
     }
-    race_server_id = strzone(CF_GetSettingRaw("race_server_id", "race_server_id", ""));
+    race_server_id = strzone(Race_ServerId());
+    Race_SignalUpdater();
     race_map = strzone(strtolower(mapname));
     race_bsp = strzone(Race_BspHash());
     Race_SessionInit();

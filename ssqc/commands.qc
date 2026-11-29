@@ -640,6 +640,12 @@ float (string raw, string arg1, string arg2, string arg3) ParseCmds = {
                 Menu_Spy_Input(1);
             }
             break;
+        case "menuclose":
+            // The client opened a csqc menu over a text one.
+            processedCmd = TRUE;
+            if (self.menu_input)
+                Menu_Close(self);
+            break;
         case "menu":
             processedCmd = TRUE;
             if(self.health <= 0 && self.playerclass != PC_SCOUT) {

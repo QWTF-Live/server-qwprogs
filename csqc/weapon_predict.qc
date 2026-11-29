@@ -1400,6 +1400,23 @@ static void WP_Special() {
         pstate_pred.special_next = pstate_pred.server_time + cooldown;
 }
 
+// W_WeaponFrame gives an open server text menu (PF_TEXT_MENU, from the
+// server) impulses 1..10 ahead of everything else, and opens the legacy class
+// menu on TF_CLASSMENU ahead of the slots; either ends the server's weapon
+// frame for that command.  The opening itself is left to the server: an
+// option picked inside the round trip after it is a weapon key for that long,
+// and predicting it was wrong whenever the server refused (a glowing spy, a
+// demoman with no detpack).
+static float wp_menu_took;
+
+static float WP_MenuImpulse(float impulse) {
+    // Open until the server says otherwise: a pick may close it or show it
+    // again (the cancel menus, a feigned spy's), and only the server knows.
+    if ((pstate_pred.predict_flags & PF_TEXT_MENU) && impulse >= 1 && impulse <= 10)
+        return TRUE;
+    return impulse == TF_CLASSMENU && pstate_pred.playerclass != PC_MEDIC;
+}
+
 void WP_Impulse() {
     float local_impulse;
 
@@ -1408,6 +1425,9 @@ void WP_Impulse() {
 
     local_impulse = pstate_pred.impulse;
     pstate_pred.impulse = 0;
+    wp_menu_took = WP_MenuImpulse(local_impulse);
+    if (wp_menu_took)
+        local_impulse = 0;
     switch (local_impulse) {
         case TF_DEBUG_CSQC:
             WPP_Dump();
@@ -1459,6 +1479,9 @@ void WP_Impulse() {
 
     if (input_buttons & BUTTON_SPECIAL1)
         WP_Special();
+
+    if (wp_menu_took)
+        return;
 
     // Impulses below this line depend on ready weapon.
     if (!WP_WeaponReady())
@@ -1740,7 +1763,10 @@ void WP_Frame() {
 
     float is_attack = 0;
 
-    if (pstate_pred.playerclass != PC_SNIPER)
+    // A menu impulse ends the server's weapon frame before its fire.
+    if (wp_menu_took)
+        is_attack = 0;
+    else if (pstate_pred.playerclass != PC_SNIPER)
         is_attack = ((input_buttons & BUTTON_ATTACK) && WP_WeaponReady());
     else
         is_attack = WP_Sniper_IsAttack();

@@ -7,11 +7,12 @@ New commands
 * `fo_reloadalpha x` alpha of viewmodel when reloading, 0 for invisible
 * `fo_team_color_crosshair` change crosshair to team colour
 * `cmd updateserver` tell server to pull latest progs and maps
+* `impulse 5` opens the old text class menu (scout scanner, demoman detpack, spy, engineer build) for binds that never moved to the `menu` alias: number keys pick, a second `impulse 5` closes it. `menu` still opens the csqc one
 * `localinfo pmove_qc 1` player movement physics on the server: `1` the QuakeC port of the engine's move for players predicting movement (what their client replays, so the two agree to the bit), `0` the engine's move for everyone, `2` both, the engine's as the truth and the QuakeC one measured against it per command. Needs `sv_bigcoords 1` (production), or the engine's move stays
 * `cmd pmqc_status` the per-player tallies of mode `2`: commands, mismatches, worst position and velocity difference
 * `cmd pmove_status` lists every client with the movement prediction and knock prediction (self, other) their client advertises, and whether it is predicting doors
 * `pm_doors -1` with movement prediction on, collide with and draw doors from their schedule: each command meets a door where it is at that command's time, and a door you open starts on your own touch. `0` uses the engine's copy of the door
-* `pm_doorsdebug 0` `1` prints door clips, predicted starts and the prediction's error near a door; `2` adds each moving door's drawn position every frame
+* `pm_doorsdebug 0` `1` prints predicted starts and the prediction's error near a door; `2` adds each moving door's drawn position every frame
 * `tf_sentry_laser 1` draw a laser sight on your own sentry gun: along its heading while it sweeps, onto its target while it tracks, with a dot once it is lined up to fire. `0` off
 * `tf_build_preview_range 1` while placing a sentry, show on the floor where it will shoot: all round to 500, and to 1000 over the arc its cone sweeps, clipped to what it can see
 * `+slot n` bind. fires nth weapon

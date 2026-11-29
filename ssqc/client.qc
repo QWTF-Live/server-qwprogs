@@ -3385,6 +3385,8 @@ static void Ghost_Neutralise(entity e) {
     e.nextthink = 0;
     e.touch = SUB_Null;
     e.SendEntity = __NULL__;
+    // A text menu open at death would build or set a detpack from the ghost.
+    e.menu_input = nil;
 }
 
 // End of every command applied alive.

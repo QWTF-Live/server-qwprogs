@@ -735,6 +735,10 @@ noref float(string cmd) CSQC_ConsoleCommand = {
                   printf("unrecognized menu: %s\n", argv(1));
                   break;
             }
+            // A server text menu (the legacy impulse 5 one) under this would
+            // stay up and take the next weapon impulse.
+            if (fo_hud_menu_active && (pstate_pred.predict_flags & PF_TEXT_MENU))
+                localcmd("cmd menuclose\n");
             break;
         case "fo_min_ping":
             UpdateFoMinPing(argv(1));

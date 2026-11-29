@@ -2116,9 +2116,7 @@ void (entity pl) W_UpdateCurrentWeapon = {
     pl.weaponframe = 0;
 
     // refresh engineer build menu when ammo updated
-    if (pl.menu_input == Menu_Engineer_Input)
-        Menu_Engineer(pl);
-    else if (pl.menu_input == Menu_Drop_Input) {
+    if (!Menu_Engineer_Refresh(pl) && pl.menu_input == Menu_Drop_Input) {
         oldself = self;
         self = pl;
         Menu_Drop();
@@ -3000,13 +2998,20 @@ void () W_WeaponFrame = {
         }
     }
 
-    if (self.impulse == TF_CLASSMENU && self.playerclass != PC_MEDIC) {
+    // The legacy text class menu, for old impulse 5 binds; a second impulse 5
+    // is its [5] above.  `cmd menu` and the menu aliases are the csqc one.
+    if (self.impulse == TF_CLASSMENU && self.playerclass != PC_MEDIC && !ghost_command) {
+        menu_legacy = TRUE;
         switch (self.playerclass) {
             case PC_ENGINEER: Menu_Engineer(self); break;
             case PC_SCOUT: Menu_Scout(); break;
             case PC_SPY: Menu_Spy(self); break;
             case PC_DEMOMAN: TeamFortress_DetpackMenu(); break;
         }
+        menu_legacy = FALSE;
+        // Take down a csqc menu, so the two are never up together.
+        if (self.menu_input)
+            UpdateClientMenu_Close(self);
 
         self.impulse = 0;
         return;

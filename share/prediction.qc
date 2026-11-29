@@ -273,6 +273,9 @@ enumflags {
     // effective gravity, which cannot distinguish an explicit direction from
     // the unset direction used by SV_RunCmd's pitch gate.
     PF_CLAMP_PITCH,
+    // A server text menu is open, so W_WeaponFrame takes impulses 1..10 for
+    // it ahead of the weapon slots (the legacy impulse 5 menu among them).
+    PF_TEXT_MENU,
 };
 
 static float MAX_FILTER_ENTS = 4;
@@ -829,6 +832,11 @@ static float Prediction_ChangedMask(entity player, entity src) {
         src.predict_flags |= PF_CLAMP_PITCH;
     else
         src.predict_flags &= ~PF_CLAMP_PITCH;
+
+    if (src.menu_input)
+        src.predict_flags |= PF_TEXT_MENU;
+    else
+        src.predict_flags &= ~PF_TEXT_MENU;
 
     player.predict_state.server_time = time;
 

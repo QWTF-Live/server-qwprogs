@@ -77,9 +77,10 @@ void () Menu_Demoman_Cancel;
 
 void (float inp) Menu_Demoman_Input;
 void (float inp) Menu_Demoman_Cancel_Input;
+void (float inp) Old_Menu_Engineer_Input;
+void (float inp) Menu_Engineer_Cancel_Input;
 
 void (entity player) Menu_Engineer;
-void () Menu_Engineer_Update;
 void () Menu_EngineerFix_Dispenser;
 void () Menu_EngineerFix_SentryGun;
 
@@ -138,13 +139,101 @@ string (string text, float maxlength) Menu_Indent_line =
     return text;
 }
 
+// TRUE while the legacy impulse 5 menu, or the input of one of its menus, is
+// running: those show the text menus they always did.  Every other way in
+// (cmd menu, the menu aliases, detpack and build commands) stays on csqc.
+float menu_legacy;
+
+float (f_void_float func) Menu_IsLegacy =
+{
+    return func == Menu_Scout_Input || func == Menu_Spy_Input ||
+           func == Menu_Demoman_Input || func == Menu_Demoman_Cancel_Input ||
+           func == Old_Menu_Engineer_Input || func == Menu_Engineer_Cancel_Input;
+};
+
+// Draws again whichever legacy menu pl has open; FALSE when it has none.
+float (entity pl) Menu_Legacy_Refresh =
+{
+    var f_void_float func; func = pl.menu_input;
+    local entity held_self;
+    local float held_legacy, held_impulse;
+
+    if (!Menu_IsLegacy(func))
+        return FALSE;
+    // Nothing more is picked once the map is over, and the client draws a
+    // print made during the intermission as its finale text.
+    if (intermission_running) {
+        pl.menu_input = nil;
+        return FALSE;
+    }
+
+    held_self = self;
+    held_legacy = menu_legacy;
+    held_impulse = pl.impulse;
+    self = pl;
+    menu_legacy = TRUE;
+    if (func == Menu_Scout_Input)
+        Menu_Scout();
+    else if (func == Menu_Spy_Input)
+        Menu_Spy(pl);
+    else if (func == Menu_Demoman_Input)
+        Menu_Demoman();
+    else if (func == Menu_Demoman_Cancel_Input)
+        Menu_Demoman_Cancel();
+    else if (func == Old_Menu_Engineer_Input)
+        Menu_Engineer(pl);
+    else
+        Menu_Engineer_Cancel();
+    menu_legacy = held_legacy;
+    self = held_self;
+    // Status_Menu takes the impulse that opened the menu; drawing it again
+    // must not take one still waiting on the weapon.
+    pl.impulse = held_impulse;
+    return TRUE;
+};
+
+void () Menu_Legacy_Update =
+{
+    if (Menu_Legacy_Refresh(self.owner)) {
+        self.nextthink = time + 0.3;
+    } else {
+        self.owner.has_menutimer = 0;
+        dremove(self);
+    }
+};
+
+// A text menu's print lasts a second (Status_Menu), and a legacy menu stays
+// open until it is picked from or closed, taking impulses 1..10 meanwhile: a
+// timer draws it again for as long, which also keeps the engineer's destroy
+// and dismantle lines current as they walk to or from a building.
+void (entity pl) Menu_Legacy_Keep =
+{
+    local entity timer;
+
+    if (pl.has_menutimer)
+        return;
+    pl.has_menutimer = 1;
+    timer = spawn();
+    timer.classname = "menu_timer";
+    timer.owner = pl;
+    timer.think = Menu_Legacy_Update;
+    timer.nextthink = time + 0.3;
+};
+
 void (float inp) Menu_Input =
 {
     var f_void_float tmp; tmp = self.menu_input;
+    local float held_legacy;
+
     self.menu_input = nil;
     self.impulse = 0;
-    if(tmp)
+    if (tmp) {
+        held_legacy = menu_legacy;
+        if (Menu_IsLegacy(tmp))
+            menu_legacy = TRUE;
         tmp(inp);
+        menu_legacy = held_legacy;
+    }
     Status_Print(self, "");
 };
 
@@ -354,11 +443,36 @@ void () Menu_Scout = {
     local string s_scan, s_scane, s_scanf, s_scansound;
     local string s_nothing = Q"\n\s[5]\s Nothing                   \n\n";
 
-    //fte+csqc has its own team menu
-    //ask the client to activate it
-    Menu_Close(self);
-    UpdateClientMenu_Scout(self);
-    return;
+    if (!menu_legacy) {
+        //fte+csqc has its own team menu
+        //ask the client to activate it
+        Menu_Close(self);
+        UpdateClientMenu_Scout(self);
+        return;
+    }
+
+    if (!self.ScannerOn)
+        s_scan = Q"\s[1]\s Turn Scanner on           \n";
+    else
+        s_scan = Q"\s[1]\s Turn Scanner off          \n";
+
+    if (self.tf_items_flags & NIT_SCANNER_ENEMY)
+        s_scane = Q"\s[2]\s Do not scan for enemies   \n";
+    else
+        s_scane = Q"\s[2]\s Scan for enemies          \n";
+
+    if (self.tf_items_flags & NIT_SCANNER_FRIENDLY)
+        s_scanf = Q"\s[3]\s Do not scan for friendlies\n";
+    else
+        s_scanf = Q"\s[3]\s Scan for friendlies       \n";
+
+    if (self.tf_items_flags & NIT_SCANNER_SOUND)
+        s_scansound = Q"\s[4]\s Turn off scan sound       \n";
+    else
+        s_scansound = Q"\s[4]\s Turn on scan sound        \n";
+
+    Status_Menu(self, Menu_Scout_Input, s_action, s_scan, s_scane, s_scanf, s_scansound, s_nothing);
+    Menu_Legacy_Keep(self);
 };
 
 void (float inp) Menu_Spy_Input = {
@@ -399,11 +513,36 @@ void (entity pe_player) Menu_Spy = {
     if (pe_player.effects & (EF_DIMLIGHT | EF_BRIGHTLIGHT) || pe_player.is_unabletospy == 1) {
         return;
     }
-    //fte+csqc has its own team menu
-    //ask the client to activate it
-    Menu_Close(pe_player);
-    UpdateClientMenu_Spy(pe_player);
-    return;
+    if (!menu_legacy) {
+        //fte+csqc has its own team menu
+        //ask the client to activate it
+        Menu_Close(pe_player);
+        UpdateClientMenu_Spy(pe_player);
+        return;
+    }
+
+    if (pe_player.is_undercover == SPY_DISGUISING)
+        s_skin    = Q"\s[1]\s Stop disguising        \n";
+
+    if (!pe_player.last_selected_skin && !pe_player.last_team)
+        s_last = "\n";
+
+    if (IsFeigned(pe_player))
+        s_feign = Q"\s[3]\s Stop feigning          \n";
+    else
+        s_feign = Q"\s[3]\s Start feigning (silent)\n";
+
+    if (pe_player.undercover_team && pe_player.undercover_skin)
+        s_reset = Q"\s[4]\s Reset disguise         \n";
+    else if (pe_player.undercover_team)
+        s_reset = Q"\s[4]\s Reset color            \n";
+    else if (pe_player.undercover_skin)
+        s_reset = Q"\s[4]\s Reset skin             \n";
+    else
+        s_reset = "\n";
+
+    Status_Menu(pe_player, Menu_Spy_Input, s_action, s_skin, s_last, s_feign, s_reset, s_nothing);
+    Menu_Legacy_Keep(pe_player);
 };
 
 void (float inp) Menu_Spy_Skin_Input = {
@@ -496,11 +635,23 @@ void (float inp) Menu_Demoman_Input = {
 };
 
 void () Menu_Demoman = {
-    //fte+csqc has its own team menu
-    //ask the client to activate it
-    Menu_Close(self);
-    UpdateClientMenu_Detpack(self, FALSE);
-    return;
+    if (!menu_legacy) {
+        //fte+csqc has its own team menu
+        //ask the client to activate it
+        Menu_Close(self);
+        UpdateClientMenu_Detpack(self, FALSE);
+        return;
+    }
+
+    local string s_detpack = "Set detpack for:\n\n";
+    local string s_5       = Q"\s[1]\s 5 seconds  \n";
+    local string s_20      = Q"\s[2]\s 20 seconds \n";
+    local string s_50      = Q"\s[3]\s 50 seconds \n";
+    local string s_255     = Q"\s[4]\s 255 seconds\n";
+    local string s_nothing = Q"\n\s[5]\s Nothing    ";
+
+    Status_Menu(self, Menu_Demoman_Input, s_detpack, s_5, s_20, s_50, s_255, s_nothing);
+    Menu_Legacy_Keep(self);
 }
 
 void (float inp) Menu_Demoman_Cancel_Input = {
@@ -511,11 +662,18 @@ void (float inp) Menu_Demoman_Cancel_Input = {
 }
 
 void () Menu_Demoman_Cancel = {
-    //fte+csqc has its own team menu
-    //ask the client to activate it
-    Menu_Close(self);
-    UpdateClientMenu_Detpack(self, TRUE);
-    return;
+    if (!menu_legacy) {
+        //fte+csqc has its own team menu
+        //ask the client to activate it
+        Menu_Close(self);
+        UpdateClientMenu_Detpack(self, TRUE);
+        return;
+    }
+    local string s_detpack = "Setting detpack...\n\n";
+    local string s_cancel  = Q"\s[1]\s Cancel!\n\n\n\n\n";
+
+    Status_Menu(self, Menu_Demoman_Cancel_Input, s_detpack, s_cancel);
+    Menu_Legacy_Keep(self);
 }
 
 enum {
@@ -607,12 +765,25 @@ void Menu_Engineer_Input(float inp, float arg = 0) {
 
 };
 
-static void Old_Menu_Engineer_Input(float inp) {
+void (float inp) Old_Menu_Engineer_Input = {
     Menu_Engineer_Input(inp);
-}
+};
+
+// Whether player stands near enough to their own building of this class for
+// Menu_Engineer_Input to dismantle it rather than destroy it.
+static float (entity player, string building) Menu_Engineer_Near = {
+    local entity te;
+
+    te = findradius(player.origin, ENG_BUILDING_DISMANTLE_DISTANCE);
+    while (te) {
+        if (te.classname == building && te.real_owner == player)
+            return TRUE;
+        te = te.chain;
+    }
+    return FALSE;
+};
 
 void (entity player) Menu_Engineer = {
-    local entity te;
     local string s_action  = "Action:\n\n";
     local string s_sentry  = "\n";
     local string s_disp    = "\n";
@@ -620,21 +791,41 @@ void (entity player) Menu_Engineer = {
     local string s_ddisp   = "\n";
     local string s_nothing = Q"\n\s[5]\s Nothing             ";
 
-    //fte+csqc has its own team menu
-    //ask the client to activate it
-    Menu_Close(player);
-    UpdateClientMenu_Build(player);
-    return;
+    if (!menu_legacy) {
+        //fte+csqc has its own team menu
+        //ask the client to activate it
+        Menu_Close(player);
+        UpdateClientMenu_Build(player);
+        return;
+    }
+
+    if (player.has_sentry) {
+        if (Menu_Engineer_Near(player, "building_sentrygun"))
+            s_dsentry = Q"\s[3]\s Dismantle sentry gun\n";
+        else
+            s_dsentry = Q"\s[3]\s Destroy sentry gun  \n";
+    } else if (player.ammo_cells >= ENG_SENTRY_COST) {
+        s_sentry = Q"\s[1]\s Build sentry gun    \n";
+    }
+
+    if (player.has_dispenser) {
+        if (Menu_Engineer_Near(player, "building_dispenser"))
+            s_ddisp = Q"\s[4]\s Dismantle dispenser \n";
+        else
+            s_ddisp = Q"\s[4]\s Destroy dispenser   \n";
+    } else if (player.ammo_cells >= ENG_DISPENSER_COST) {
+        s_disp = Q"\s[2]\s Build dispenser     \n";
+    }
+
+    Status_Menu(player, Old_Menu_Engineer_Input, s_action, s_sentry, s_disp, s_dsentry, s_ddisp, s_nothing);
+    Menu_Legacy_Keep(player);
 };
 
-void () Menu_Engineer_Update = {
-    if (self.owner.menu_input == Menu_Engineer_Input) {
-        Menu_Engineer(self.owner);
-        self.nextthink = time + 0.3;
-    } else {
-        self.owner.has_menutimer = 0;
-        dremove(self);
-    }
+// Redraws the legacy build menu if it is the one open; FALSE when it is not.
+float (entity pl) Menu_Engineer_Refresh = {
+    if (pl.menu_input != Old_Menu_Engineer_Input)
+        return FALSE;
+    return Menu_Legacy_Refresh(pl);
 };
 
 void (float inp) Menu_EngineerFix_Dispenser_Input = {
@@ -836,11 +1027,18 @@ void (float inp) Menu_Engineer_Cancel_Input = {
 }
 
 void () Menu_Engineer_Cancel = {
-    //fte+csqc has its own team menu
-    //ask the client to activate it
-    Menu_Close(self);
-    UpdateClientMenu_Build(self);
-    return;
+    if (!menu_legacy) {
+        //fte+csqc has its own team menu
+        //ask the client to activate it
+        Menu_Close(self);
+        UpdateClientMenu_Build(self);
+        return;
+    }
+    local string s_build = "Building...\n\n";
+    local string s_cancel  = Q"\s[1]\s Cancel!\n\n\n\n\n";
+
+    Status_Menu(self, Menu_Engineer_Cancel_Input, s_build, s_cancel);
+    Menu_Legacy_Keep(self);
 }
 
 void () ClanMode;

@@ -560,8 +560,7 @@ void () CF_Spy_UndercoverThink = {
 
 
     Status_Refresh(self.owner);
-    if (self.owner.menu_input == Menu_Spy_Input)
-        Menu_Spy(self.owner);
+    Menu_Legacy_Refresh(self.owner);   // a legacy spy menu shows the new disguise
 
     dremove(self);
 };

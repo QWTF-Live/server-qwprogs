@@ -221,7 +221,7 @@ void() CSQC_Parse_Event = {
                         }
                     }
 
-                    if(SBAR.GameMode & GAMEMODE_QUAD) {
+                    if(TF_GameMode() & GAMEMODE_QUAD) {
                         switch (getstatf(STAT_ALL_TIME)) {
                             case ALL_TIME_ATTACK:
                                 FO_MENU_TEAM.options[6].state = FO_MENU_STATE_DISABLED;
@@ -360,7 +360,6 @@ void() CSQC_Parse_Event = {
             break;
         case MSG_MOTD:
             SBAR.MOTD = strcat(readstring(), "\n", readstring());
-            SBAR.GameMode = readfloat();
             SBAR.CountdownStarted = FALSE;
             motd_expiry = time + MOTD_TIME;
             quad_rounds_total = readfloat();
@@ -371,9 +370,6 @@ void() CSQC_Parse_Event = {
             round_active = readbyte();
             round_over = readbyte();
             SBAR.CountdownStarted = readbyte();
-            //SBAR.GameMode = SBAR.GameMode - (SBAR.GameMode & 8) + ((prematch & 1)?8:0);
-            //SBAR.GameMode = SBAR.GameMode - (SBAR.GameMode & 16) + ((prematch & 2)?16:0);
-            //SBAR.GameMode = SBAR.GameMode - (SBAR.GameMode & 32) + ((prematch & 4)?32:0);
             //motd_expiry = time + MOTD_TIME;
             quad_round = readfloat();
             //game_started = readbyte();

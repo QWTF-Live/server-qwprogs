@@ -539,23 +539,24 @@ void(PanelID panelid, string text) drawGameModePanel = {
         if(showingscores || !panel.Display) {
             return;
         }
-        if(SBAR.GameMode & GAMEMODE_VOTE) {
+        float gamemode = TF_GameMode();
+        if(gamemode & GAMEMODE_VOTE) {
             message = "Vote Mode";
         } else {
-            if(SBAR.GameMode & GAMEMODE_PUG) {
+            if(gamemode & GAMEMODE_PUG) {
                 message = "Pug Mode";
-            } else if(SBAR.GameMode & GAMEMODE_DUEL) {
+            } else if(gamemode & GAMEMODE_DUEL) {
                 message = "Duel Mode";
-            } else if(SBAR.GameMode & GAMEMODE_QUAD) {
+            } else if(gamemode & GAMEMODE_QUAD) {
                 message = "Quad Mode";
-            } else if(SBAR.GameMode & GAMEMODE_CLAN) {
+            } else if(gamemode & GAMEMODE_CLAN) {
                 message = "Clan Battle";
             }
             if(prematch && !round_over) {
                 message = strcat(message, ": prematch");
             } else {
                 //Quad mode only
-                if(SBAR.GameMode & 2) {
+                if(gamemode & GAMEMODE_QUAD) {
                     if(round_over) {
                         if(prematch) {
                             message = strcat(message, ": match over");

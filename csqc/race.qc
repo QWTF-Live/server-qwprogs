@@ -150,8 +150,12 @@ void TF_Menu_RaceTop10(float force);
 void Race_DeltaFrame();
 static void Race_GhostsFrame();
 
+float TF_GameMode() {
+    return serverkeyfloat(TFL_GAMEMODE_INFOKEY, 0);
+}
+
 float Race_Active() {
-    return (SBAR.GameMode & GAMEMODE_RACE) ? TRUE : FALSE;
+    return (TF_GameMode() & GAMEMODE_RACE) ? TRUE : FALSE;
 }
 
 // The server is playing the course's best run with nobody racing.

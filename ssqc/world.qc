@@ -94,6 +94,7 @@ void WorldSpawnPost()
 
     InitAnnounce();
     Race_Init();
+    PublishGameMode(TRUE);
 }
 
 void () worldspawn = {

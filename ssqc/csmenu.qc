@@ -203,20 +203,28 @@ void UpdateClient_Captains(entity pl, float cap1, float cap2) = {
     multicast('0 0 0', MULTICAST_ONE_NOSPECS); 
 }
 
+// The empty server advertises its settings before DecodeLevelParms has
+// initialized the match globals. Race and map voting have already been checked.
+void PublishGameMode(float starting) {
+    float clan = starting ? CF_GetSetting("c", "clan", "off") : clanbattle;
+    float quad = starting ? CF_GetSetting("quadmode", "quadmode", "off") : quadmode;
+    float duel = starting ? CF_GetSetting("duelmode", "duelmode", "off") : duelmode;
+    float pug = starting ? (!clan && !quad && CF_GetSetting("pug", "pug", "off")) : pugmode;
+    float flags = (clan ? GAMEMODE_CLAN : 0) |
+                  (quad ? GAMEMODE_QUAD : 0) |
+                  (duel ? GAMEMODE_DUEL : 0) |
+                  (pug ? GAMEMODE_PUG : 0) |
+                  (race_mode ? GAMEMODE_RACE : 0) |
+                  (votemode ? GAMEMODE_VOTE : 0);
+    forceinfokey(world, TFL_GAMEMODE_INFOKEY, ftos(flags));
+}
+
 void UpdateClientMOTD(entity pl) = {
     msg_entity = pl;
     WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET); 
     WriteByte(MSG_MULTICAST, MSG_MOTD);
     WriteString(MSG_MULTICAST, infokey(world, "motd1"));
     WriteString(MSG_MULTICAST, infokey(world, "motd2"));
-    WriteFloat(MSG_MULTICAST, (
-        (clanbattle?GAMEMODE_CLAN:0) + 
-        (quadmode?GAMEMODE_QUAD:0) + 
-        (duelmode?GAMEMODE_DUEL:0) + 
-        (pugmode?GAMEMODE_PUG:0) +
-        (race_mode?GAMEMODE_RACE:0) + 
-        (votemode?GAMEMODE_VOTE:0)
-    ));
     WriteFloat(MSG_MULTICAST, infokeyf(world, "rounds"));
     WriteFloat(MSG_MULTICAST, number_of_teams);
     multicast('0 0 0', MULTICAST_ONE_NOSPECS);

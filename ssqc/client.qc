@@ -1030,6 +1030,7 @@ void () DecodeLevelParms = {
     // nowhere else in here, so setting it this late costs nothing.
     // No-op unless localinfo "pug" is set; see ssqc/pug.qc.
     Pug_Init();
+    PublishGameMode(FALSE);
     SetupMinPing();
 
     Config_Final();
@@ -1188,6 +1189,7 @@ void () execute_changelevel = {
     if (Race_HoldsLevelChange())
         return;
 
+    PublishGameMode(FALSE);
     intermission_running = 1;
     intermission_exittime = time + 5;
 

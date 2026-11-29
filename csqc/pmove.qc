@@ -2963,10 +2963,17 @@ static void PM_RunMovement(PMS_Data* pmsd, float endframe) {
         PM_ActivatePMS(pmsd);
         return;
     }
-    if (pm.active_pmsd != pmsd || pm.seq > endframe) {
+    // Nothing continues from a state that ran the command still being built:
+    // it ran with the length that command had then, and a replay resumed past
+    // it never runs it as it was sent.  PM_SyncTo's change of lineage sees to
+    // that for the living; a corpse, a classless player and a client with
+    // weapon prediction off have no such call.
+    static float ran_ccf;   // clientcommandframe when the running state was run
+    if (pm.active_pmsd != pmsd || pm.seq > endframe || pm.seq > ran_ccf) {
         ASSERTF_GE(endframe, pmsd->seq - 1);
         PM_ActivatePMS(pmsd);
     }
+    ran_ccf = clientcommandframe;
 
     // A previous replay can have reached a brush contact or an unfeign that
     // the latest snapshot does not contain. Resume its own feign state.

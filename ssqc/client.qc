@@ -2946,6 +2946,7 @@ void () PlayerPreThink = {
     PMQC_HoldAngles();
 
     self.pm_in_command = TRUE;
+    cmd_world_time = time;
     PMD_BeginCommand(self);
     DoorNet_ConsumePush();
     CmdClock_Update();
@@ -3556,13 +3557,21 @@ void PlayerGren_Apply();
 void PlayerGren_Blast();
 
 void PlayerPostThinkCommand() {
+    // The engine sets `time` for PreThink and for the packet's PostThink, not
+    // for this.  A touch inside the engine's move (runstandardplayerphysics)
+    // leaves the global at the physics frame's, up to a tick behind the
+    // command, and so does the player's own think ahead of the hook; all of
+    // this takes it for the command's real time -- the start of what it
+    // fires, the skew, the ghost's stamp.
+    time = cmd_world_time;
+
     Sentry_CheckAimStat(self);
-    // Run weapon and think work on the command clock, so
-    // every schedule set here and every comparison against it uses the clock
-    // the client rebuilds from the echoed state plus exact frame lengths: the
-    // fire frame then falls out the same on both sides.  Anything needing
-    // real time (projectile forwarding, the rewind log) reads cmd_real_time
-    // or runs after the restore.
+    // Run weapon and think work on the command clock, so every schedule set
+    // here and every comparison against it uses the clock the client rebuilds
+    // from the echoed state plus exact frame lengths: the fire frame then
+    // falls out the same on both sides.  Anything needing real time
+    // (projectile forwarding, the rewind log) reads cmd_real_time or runs
+    // after the restore.
     float held_time = time;
     if (self.cmd_clock) {
         cmd_real_time = time;

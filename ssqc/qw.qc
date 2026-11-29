@@ -112,6 +112,7 @@ float ghost_command;   // the command being run is the death ghost's: a shot it 
 .float cmd_stamp_lead_max;       // upper envelope of wire - chain over the current window
 .float cmd_stamp_lead_at;        // when that window closes
 float cmd_real_time;             // real `time` while the warp is active, else 0
+float cmd_world_time;            // `time` as the engine set it for the command being run (PlayerPreThink)
 .float cmd_clock_skew;           // cmd_clock - real time, sent so the client can place world-time events
 .float cmd_clock_fix;            // correction to fold into the chain, announced before it applies
 .float cmd_clock_fix_seq;        // the command it applies from, far enough ahead that the client has heard

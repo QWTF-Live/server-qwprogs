@@ -1130,6 +1130,9 @@ static SpeedBarColors speedbar_colors[] = {
 };
 
 static float PlanarSpeed() {
+    float ghost = Race_ViewSpeed();   // the view follows a race ghost
+    if (ghost >= 0)
+        return ghost;
     vector pvel = PM_Vel();
     pvel.z = 0;  // compiler bug: pvel becomes [1 0 0] if this is inlined
     return vlen(pvel);

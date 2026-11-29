@@ -1221,6 +1221,29 @@ entity Race_GoldGhost() {
     return world;
 }
 
+// The ghost the view followed this frame, for the speed bar.
+static entity race_cam_ghost;
+static float race_cam_ghost_at;
+
+// The speed bar's speed while the view follows a ghost: its speed over the
+// ground at its clock, from the trace's own step; -1 when it follows none.
+float Race_ViewSpeed() {
+    entity e = race_cam_ghost;
+    if (race_cam_ghost_at != time || !e || wasfreed(e))
+        return -1;
+    float n = e.rcg_n;
+    float *tt = e.rcg_t;
+    float *ff = e.rcg_fl;
+    vector *oo = e.rcg_o;
+    float t = RCG_GhostTime(e);
+    float i = RCG_Seek(tt, n, t);
+    if (n < 2 || t <= tt[0] || i + 1 >= n || (ff[i + 1] & RTL_FL_DISCONT))
+        return 0;   // before the start, held at the end, or jumping
+    vector d = oo[i + 1] - oo[i];
+    d_z = 0;
+    return vlen(d) * 1000 / (tt[i + 1] - tt[i]);
+}
+
 // A chase camera behind ghost g, turning after its view, smoothed; or its
 // eyes.  For the showcase and the race view.
 void Race_GhostCamera(entity g, float mode, float dt) {
@@ -1229,6 +1252,8 @@ void Race_GhostCamera(entity g, float mode, float dt) {
     float fl;
     if (!RCG_Eval(g, RCG_GhostTime(g), o, ang, fl))
         return;
+    race_cam_ghost = g;
+    race_cam_ghost_at = time;
     if (mode == 2) {
         race_show_eyes = TRUE;
         race_eyes_ent = g;

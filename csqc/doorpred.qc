@@ -744,7 +744,7 @@ void DoorPred_Updated(entity d, float isnew, float sf) {
         DoorPred_ClearMotion(i);
         d.classname = "door_pred";
         d.solid = SOLID_BSP;
-        d.movetype = MOVETYPE_NONE;    // moved by us, not by physics_mode 2
+        d.movetype = MOVETYPE_NONE;    // moved by us, never by the engine
         d.dimension_solid = DP_DIM;
         d.drawmask = 0;     // drawn by DoorPred_AddToScene, after the replay
         d.removefunc = DoorPred_Removed;

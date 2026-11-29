@@ -54,6 +54,13 @@ void(float pause) setpause = #531;
 
 noref void(float apiver, string enginename, float enginever) CSQC_Init = {
     print("CSQC Started\n");
+    // No engine physics or thinks for our entities.  csdefs.qc's default of 2
+    // ran SSQC-style movetypes on every CSQC entity between frames -- the
+    // predicted projectiles, the replay's own player, the blockers' stand-in --
+    // all of which this code moves itself and overwrote; and an engine think
+    // fires once, in world time, where everything predicted here must replay
+    // on the command clock (client_think, on pstate_pred).
+    physics_mode = 0;
 
     INIT_PERF_SAMPLER(frame_timing);
     INIT_PERF_SAMPLER(hud_timing);

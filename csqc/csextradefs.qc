@@ -110,6 +110,7 @@ const vector PLAYER_MAXS = [16, 16, 32];
 float fo_hud_editor;
 float fo_hud_menu_active;
 vector ScreenSize;
+float menu_hint_y_offset;
 float number_of_teams;
 float last_selected_skin;
 float last_team;

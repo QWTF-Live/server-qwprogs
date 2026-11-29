@@ -785,22 +785,47 @@ static FO_ScoreBoard score_board;
 
 DEFCVAR_FLOAT(fo_simple_names, 0);
 
-vector drawShowScoresTeamPanel (FO_Hud_Panel *panel, FO_ScoreBoardTeam* team,
-                                float padding, vector team_colour) {
-    vector smalltext = MENU_TEXT_SMALL * panel.Scale;
-    vector yspacer = [0, 20];
-    vector position = [0, 0];
-    vector size = getPanelFillSize(panel);
+const float HUD_FIT_GUTTER = 8;
+const float HUD_FIT_BOTTOM = 24;
 
-    position = [0,0];
+// Centered overlays use their drawn dimensions. Legacy profiles saved an
+// absolute X coordinate; explicit center snaps instead supply a relative X.
+vector Hud_CenteredPosition(FO_Hud_Panel* panel, vector size, float bottom) {
+    vector position = panel.Position;
+    float offset = (panel.Snap & HUD_SNAP_CENTER) ? position.x : 0;
+    position.x = (ScreenSize.x - size.x) * 0.5 + offset;
+    position.x = bound(HUD_FIT_GUTTER, position.x,
+                       max(HUD_FIT_GUTTER, ScreenSize.x - size.x - HUD_FIT_GUTTER));
+    if (panel.Snap & HUD_SNAP_VCENTER)
+        position.y += (ScreenSize.y - size.y) * 0.5;
+    if (panel.Snap & HUD_SNAP_BOTTOM)
+        position.y += ScreenSize.y - size.y;
+    position.y = bound(HUD_FIT_GUTTER, position.y,
+                       max(HUD_FIT_GUTTER, ScreenSize.y - size.y - bottom));
+    return position;
+}
+
+static float ScoreboardColumnWidth(float glyph, float padding) {
+    float width = 0;
+    for (float i = 0; i < FO_ScoreBoardColumns.length; i++) {
+        string column = FO_ScoreBoardColumns[i];
+        if (column != "name")
+            width += strlen(column) * glyph + padding;
+    }
+    return width;
+}
+
+static vector drawShowScoresTeamPanel(FO_ScoreBoardTeam* team, float width, float scale,
+                                       vector team_colour) {
+    vector smalltext = MENU_TEXT_SMALL * scale;
+    vector position = [0, 0];
+    vector size = [width, smalltext.y];
     sui_set_align([SUI_ALIGN_START, SUI_ALIGN_START]);
-    size = [size_x, smalltext_y];
     sui_fill(position, size, MENU_BG, 1, 0);
 
-    // FIXME - hardcoded 4 length on all column names... (pl has 2, name and score have 5)
-    // of just never have any other columns with more than 4 chars
-    float txtlength = strlen("name") * smalltext.x;
-    float namespace = size_x - ((txtlength + padding) * (FO_ScoreBoardColumns.length - 1) - padding);
+    float padding = 4 * scale;
+    float icons = 3 * smalltext.x;
+    float namespace = width - ScoreboardColumnWidth(smalltext.x, padding) - icons;
 
     float classspace = strlen("class") * smalltext.x;
 
@@ -821,11 +846,10 @@ vector drawShowScoresTeamPanel (FO_Hud_Panel *panel, FO_ScoreBoardTeam* team,
             sui_text(position, smalltext, colname, SCOREB_HEADER, .7, 0);
         }
 
-        txtlength = strlen(colname) * smalltext.x;
         if (colname == "name")
             position_x += namespace;
         else
-            position_x += txtlength + padding;
+            position_x += strlen(FO_ScoreBoardColumns[i]) * smalltext.x + padding;
     }
 
     position = [0, smalltext.y];
@@ -895,9 +919,8 @@ vector drawShowScoresTeamPanel (FO_Hud_Panel *panel, FO_ScoreBoardTeam* team,
         sui_text(position, smalltext, n, SCOREB_NAME, 1, 0);
         position_x += namespace;
 
-        vector iconpos = [size_x, position_y];
-        //check for icon files existing, otherwise use fallbacks
-        float filehandle;
+        vector iconpos = [width - icons, position_y];
+        vector framepos = sui_current_frame_pos();
         if(lines[i].ready) {
             if (FO_ScoreBoardAssets.icon_ready != "")
                 sui_pic(iconpos, smalltext, FO_ScoreBoardAssets.icon_ready, '1 1 1', alpha, flags);
@@ -910,8 +933,8 @@ vector drawShowScoresTeamPanel (FO_Hud_Panel *panel, FO_ScoreBoardTeam* team,
             if (FO_ScoreBoardAssets.icon_chat != "") {
                 sui_pic(iconpos, smalltext, FO_ScoreBoardAssets.icon_chat, '1 1 1', alpha, flags);
             } else {
-                //use ezquake chaticons image. Couldn't get drawsubpic to work, so now we get this instead
-                drawsetcliparea(iconpos_x + panel.Position.x, iconpos_y + panel.Position.y + 20, smalltext.x, smalltext.y);
+                // The fallback is a sprite strip. Clip in the fitted frame.
+                drawsetcliparea(iconpos.x + framepos.x, iconpos.y + framepos.y, smalltext.x, smalltext.y);
                 sui_pic(iconpos, [smalltext_x * 4,smalltext_y * 256 / 56 ], "textures/chaticons.png", '1 1 1', alpha, flags);
                 drawresetcliparea();
             }
@@ -922,7 +945,7 @@ vector drawShowScoresTeamPanel (FO_Hud_Panel *panel, FO_ScoreBoardTeam* team,
             if (FO_ScoreBoardAssets.icon_afk != "") {
                 sui_pic(iconpos, smalltext, FO_ScoreBoardAssets.icon_afk, '1 1 1', alpha, flags);
             } else {
-                drawsetcliparea(iconpos_x + panel.Position.x, iconpos_y + panel.Position.y + 20, smalltext.x, smalltext.y);
+                drawsetcliparea(iconpos.x + framepos.x, iconpos.y + framepos.y, smalltext.x, smalltext.y);
                 sui_pic(iconpos - [smalltext_x,0], [smalltext_x * 4,smalltext_y * 256 / 56 ], "textures/chaticons.png", '1 1 1', alpha, flags);
                 drawresetcliparea();
             }
@@ -988,9 +1011,6 @@ void drawShowScoresPanel(PanelID panelid, string text) {
 
     vector position = getPanelPosition(panel);
     vector size = getPanelFillSize(panel);
-    vector mediumtext = MENU_TEXT_SMALL * panel.Scale * 2;
-    vector textcolour = MENU_TEXT_1;
-    float padding = 4 * panel.Scale;
 
     if (fo_hud_editor) {
         if (hud_panel(panelid, position, size, 0.3, panel.Display)) {
@@ -1003,11 +1023,6 @@ void drawShowScoresPanel(PanelID panelid, string text) {
 
     for (i = 0; i < NUM_SCT; i++)
         score_board.team[i].count = 0;
-
-    sui_push_frame(position, [size.x, 1]);
-    sui_set_align([SUI_ALIGN_CENTER, SUI_ALIGN_START]);
-    position = [0,0];
-    sui_text(position, mediumtext, "Scoreboard", textcolour, 1, 0);
 
     static float next_update, max_num;
     float update = time >= next_update;
@@ -1074,11 +1089,29 @@ void drawShowScoresPanel(PanelID panelid, string text) {
         next_update = time + 0.25;
 
 
-    float sbCount = 0;
+    float scale = max(0.01, panel.Scale);
+    float glyph = MENU_TEXT_SMALL.x * scale;
+    float width = max(size.x, ScoreboardColumnWidth(glyph, 4 * scale) + 19 * glyph + 4 * scale);
+    float height = 2 * MENU_TEXT_SMALL.y * scale;
+    for (i = 0; i < NUM_SCT; i++) {
+        if (score_board.team[i].count)
+            height += (20 + (score_board.team[i].count + 1) * MENU_TEXT_SMALL.y) * scale;
+    }
+    float available_width = max(1, ScreenSize.x - 2 * HUD_FIT_GUTTER);
+    float available_height = max(1, ScreenSize.y - HUD_FIT_GUTTER - HUD_FIT_BOTTOM);
+    float fit = min(1, min(available_width / width, available_height / height));
+    scale *= fit;
+    size = [width, height] * fit;
+    position = Hud_CenteredPosition(panel, size, HUD_FIT_BOTTOM);
 
-    vector smalltext = MENU_TEXT_SMALL * panel.Scale;
-    vector yspacer = [0, 20];
-    size_y = smalltext_y;
+    sui_push_frame(position, [size.x, 1]);
+    sui_set_align([SUI_ALIGN_CENTER, SUI_ALIGN_START]);
+    position = [0, 0];
+    sui_text(position, MENU_TEXT_SMALL * scale * 2, "Scoreboard", MENU_TEXT_1, 1, 0);
+
+    float sbCount = 0;
+    vector yspacer = [0, 20 * scale];
+    size.y = MENU_TEXT_SMALL.y * scale;
 
     for (i = 0; i < NUM_SCT; i++) {
         FO_ScoreBoardTeam* team = &score_board.team[i];
@@ -1087,8 +1120,7 @@ void drawShowScoresPanel(PanelID panelid, string text) {
 
         position += yspacer;
         sui_push_frame(position, size);
-        position = drawShowScoresTeamPanel(panel, team, padding,
-                                           TEXT_TEAM_COLOUR[i]);
+        position = drawShowScoresTeamPanel(team, size.x, scale, TEXT_TEAM_COLOUR[i]);
         sbCount++;
     }
 
@@ -1321,6 +1353,11 @@ vector (FO_Hud_Panel* panel, float scale) getScaledPanelPosition = {
 }
 
 vector (FO_Hud_Panel* panel) getPanelPosition = {
+    if (panel.id == HUDP_MENU_HINT && fo_hud_menu_active && !fo_hud_editor) {
+        vector position = Hud_CenteredPosition(panel, panel.FillSize, HUD_FIT_GUTTER);
+        position.y = max(0, position.y + menu_hint_y_offset);
+        return position;
+    }
     return getScaledPanelPosition(panel, panel.Scale);
 }
 

@@ -27,9 +27,11 @@ void FO_Hud_Editor_LoadDefaultSettings()
     getHudPanel(HUDP_GAME_MODE)->Orientation = FO_HUD_INSERT_AFTER;
     getHudPanel(HUDP_MOTD)->Position = [(width / 2) - (getHudPanel(HUDP_MOTD)->FillSize.x / 2), 30];
     getHudPanel(HUDP_READY)->Position = [(width / 2) - (getHudPanel(HUDP_READY)->FillSize.x / 2), 30];
-    getHudPanel(HUDP_MENU_HINT)->Position = [(width / 2) - (getHudPanel(HUDP_MENU)->FillSize.x / 2), 80];
+    getHudPanel(HUDP_MENU_HINT)->Snap = HUD_SNAP_CENTER;
+    getHudPanel(HUDP_MENU_HINT)->Position = [0, 80];
     getHudPanel(HUDP_MENU_HINT)->Orientation = FO_HUD_INSERT_MIDDLE;
-    getHudPanel(HUDP_MENU)->Position = [(width / 2) - (getHudPanel(HUDP_MENU)->FillSize.x / 2), 120];
+    getHudPanel(HUDP_MENU)->Snap = HUD_SNAP_CENTER;
+    getHudPanel(HUDP_MENU)->Position = [0, 120];
     getHudPanel(HUDP_IDENTIFY)->Position = [(width / 2) - (getHudPanel(HUDP_IDENTIFY)->FillSize.x / 2), height - 100];
     getHudPanel(HUDP_CLIPSIZE)->Position = [(width / 2) + 16, height - 50];
     getHudPanel(HUDP_CLIPSIZE)->Scale = 0.75;
@@ -44,7 +46,8 @@ void FO_Hud_Editor_LoadDefaultSettings()
     getHudPanel(HUDP_FRAGSTREAK)->Display = 0;
     getHudPanel(HUDP_CAPS)->Display = 0;
     getHudPanel(HUDP_SPECIAL)->Position = [0, 180];
-    getHudPanel(HUDP_SHOWSCORES)->Position = [(width / 2) - (getHudPanel(HUDP_SHOWSCORES)->FillSize.x / 2), 30];
+    getHudPanel(HUDP_SHOWSCORES)->Snap = HUD_SNAP_CENTER;
+    getHudPanel(HUDP_SHOWSCORES)->Position = [0, 30];
     getHudPanel(HUDP_SHOWSCORES)->Scale = 1.00;
     getHudPanel(HUDP_TEAMSCORE)->Position = [(width - getHudPanel(HUDP_TEAMSCORE)->FillSize.x), 0];
     getHudPanel(HUDP_MAP_MENU)->Position = [(width / 2) - (getHudPanel(HUDP_MAP_MENU)->FillSize.x / 2), 30];
@@ -1156,8 +1159,23 @@ struct {
     float idx;
 } incremental_hud;
 
+static void Hud_RedrawCachedPanel(FO_Hud_Panel* panel, float width, float height) {
+    sui_begin(width, height);
+    HRC_Invalidate(panel);
+    HRC_SetActive(panel);
+    Hud_DrawPanel(panel);
+    sui_end();
+}
+
 void Hud_UpdateView(float width, float height, float menushown) {
+    float resized = ScreenSize.x != width || ScreenSize.y != height;
     ScreenSize = [width, height, menushown];
+    if (resized) {
+        for (float i = HUDP_FIRST; i <= HUDP_LAST; i++) {
+            HRC_Invalidate(getHudPanel(i));
+            incremental_hud.last_draw[i - HUDP_FIRST] = 0;
+        }
+    }
 
     if (is_demo)
         Hud_Demo(width, height);
@@ -1175,6 +1193,19 @@ void Hud_UpdateView(float width, float height, float menushown) {
 
     if (!hud_render_cache.enabled)
         return;
+
+    if (resized) {
+        for (float i = HUDP_FIRST; i <= HUDP_LAST; i++) {
+            FO_Hud_Panel* panel = getHudPanel(i);
+            if (panel.Display) {
+                Hud_RedrawCachedPanel(panel, width, height);
+                incremental_hud.last_draw[i - HUDP_FIRST] = time;
+            }
+        }
+        HRC_Render();
+        Race_DrawPanels(width, height);
+        return;
+    }
 
     // Handle appearance/removal of scoreboard.  Invalidate if it's disappearing
     // and render it immediately for responsiveness if it's been brought up.
@@ -1199,13 +1230,7 @@ void Hud_UpdateView(float width, float height, float menushown) {
     PanelID id = idx + HUDP_FIRST;
     // Time ordered and oldest.
     if (time >= incremental_hud.last_draw[idx] + HRC_fps_time()) {
-        FO_Hud_Panel* p = getHudPanel(id);
-
-        sui_begin(width, height);
-        HRC_Invalidate(p);
-        HRC_SetActive(p);
-        Hud_DrawPanel(getHudPanel(id));
-        sui_end();
+        Hud_RedrawCachedPanel(getHudPanel(id), width, height);
 
         incremental_hud.last_draw[idx] = time;
         // We'll start searching from here for next incremental update.
@@ -1215,11 +1240,7 @@ void Hud_UpdateView(float width, float height, float menushown) {
     // The race clock counts milliseconds: every frame, not in the rotation.
     FO_Hud_Panel* rc = getHudPanel(HUDP_RACETIMER);
     if (rc->Display && id != HUDP_RACETIMER && Race_Active()) {
-        sui_begin(width, height);
-        HRC_Invalidate(rc);
-        HRC_SetActive(rc);
-        Hud_DrawPanel(rc);
-        sui_end();
+        Hud_RedrawCachedPanel(rc, width, height);
     }
 
     HRC_Render();

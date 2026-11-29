@@ -622,12 +622,8 @@ var fo_menu FO_MENU_VOTE = {
 };
 
 vector fo_menu_draw(fo_menu * menu) = {
-    vector position;
-    if(menu.flags & FO_MENU_FLAG_CENTER) {
-        position = getPanelPosition(MenuPanel);
-    } else {
-        position = menu.position;
-    }
+    float centered = menu.flags & FO_MENU_FLAG_CENTER;
+    vector position = centered ? getPanelPosition(MenuPanel) : menu.position;
     
     if(fo_hud_editor) return position;
     if(!menu.active || showingscores || (intermission && !(menu.flags & FO_MENU_FLAG_ALLOW_INTERMISSION))) {
@@ -644,14 +640,30 @@ vector fo_menu_draw(fo_menu * menu) = {
         menu.update();
     }
     
-    local float scale = MenuPanel.Scale, textscale = MenuPanel.TextScale;
-    if(!textscale) {
-        textscale = scale;
+    float scale = max(0.01, MenuPanel.Scale);
+    float textscale = MenuPanel.TextScale ? MenuPanel.TextScale : scale;
+    float rows = 0;
+    for (float i = 0; i < FO_MENU_MAX_OPTIONS; i++) {
+        float state = menu.options[i].state;
+        if (state == FO_MENU_STATE_SPACER || (state != FO_MENU_STATE_HIDDEN && menu.options[i].name))
+            rows++;
+    }
+    const float row_height = 24, row_padding = 4, title_height = 36;
+    vector content = [max(menu.size.x, 1), title_height + rows * (row_height + row_padding)];
+    if (centered) {
+        float fit_x = max(1, ScreenSize.x - 2 * HUD_FIT_GUTTER) / (content.x * scale);
+        float fit_y = max(1, ScreenSize.y - HUD_FIT_GUTTER - HUD_FIT_BOTTOM) / (content.y * scale);
+        float fit = min(1, min(fit_x, fit_y));
+        scale *= fit;
+        textscale *= fit;
+        float original_y = position.y;
+        position = Hud_CenteredPosition(MenuPanel, content * scale, HUD_FIT_BOTTOM);
+        menu_hint_y_offset = position.y - original_y;
     }
 
-    local float padding = 4 * scale, titleoffset = 36 * scale;
-    local vector menusize = menu.size * scale;
-    local vector buttonsize = [menusize.x - padding * 2, 24];
+    float padding = row_padding * scale, titleoffset = title_height * scale;
+    vector menusize = content * scale;
+    vector buttonsize = [menusize.x - padding * 2, row_height * scale];
     local vector buttonpos = position;
     local float buttonhover = FALSE;
     local vector smalltext = MENU_TEXT_SMALL * textscale, mediumtext = MENU_TEXT_MEDIUM * textscale;
@@ -659,8 +671,6 @@ vector fo_menu_draw(fo_menu * menu) = {
     local float alignment = SUI_ALIGN_START;
     local vector bgcolour = (menu.flags & FO_MENU_FLAG_WARNING)?MENU_BG_WARNING:MENU_BG;
     local vector bordercolour = (menu.flags & FO_MENU_FLAG_WARNING)?MENU_BORDER_WARNING:MENU_BORDER;
-    
-    menusize.y = titleoffset + menu.num_opts * (buttonsize.y + padding);
     
     if (sui_is_held(menu->id)) {
         position = position + [Mouse.x, Mouse.y] - HudSettings.MousePos;
@@ -723,7 +733,7 @@ vector fo_menu_draw(fo_menu * menu) = {
                 // mechanical at this duration.
                 float row_a = min(max((cltime - _anim_t - row * kRowStagger) / kRowRise, 0), 1);
                 row_a = 1 - (1 - row_a) * (1 - row_a);
-                buttonpos_x -= (1 - row_a) * kRowSlide;
+                buttonpos_x -= (1 - row_a) * kRowSlide * scale;
                 buttonhover = (Mouse.x > buttonpos.x && Mouse.y > buttonpos.y && Mouse.x < (buttonpos.x + buttonsize.x) && Mouse.y < (buttonpos.y + buttonsize.y));
                 if(buttonhover) {
                     SBAR.Hint = menu.options[i].description;
@@ -792,8 +802,8 @@ vector fo_menu_draw(fo_menu * menu) = {
                         0
                     );
                 }
+                row++;
             }
-            row++;
         }
     }
     return position;
@@ -850,6 +860,7 @@ void Menu_Cancel() = {
 }
 
 void Menu_Draw(float width, float height, float menushown) = {
+    menu_hint_y_offset = 0;
     if(fo_hud_menu_active) {
         CurrentMenu.position = fo_menu_draw(CurrentMenu);
         //MenuPanel.Position = CurrentMenu.position;

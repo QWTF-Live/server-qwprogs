@@ -98,13 +98,19 @@ float ghost_command;   // the command being run is the death ghost's: a shot it 
 .float cmd_clock;
 .float cmd_clock_k;              // number of (re)anchors to real time, for the trace
 .float cmd_clock_last;           // for monotonicity
-.float cmd_len;                 // the command's length
-// Stamp clock: the wire stamp chained by msec instead of read raw.  The raw
-// stamp steps by the client's servo'd clock (+-4ms a frame) so the client
-// can't rebuild it from its own frame lengths; this one it can, exactly.
-// Anchored to the raw stamp at first use and when it drifts >50ms from it.
-// Used for projectile forwarding and echoed in the predict state.
+.float cmd_len;                  // the length of the command being run, or of their last
+// Stamp clock: the wire stamp chained by msec instead of read raw.  A QW
+// command carries no stamp: the engine gives it the time of the server frame
+// its packet acknowledges, which the client cannot know and which holds for
+// several commands when packets bunch.  The chain the client can rebuild;
+// it is held on the wire's upper envelope by corrections announced ahead,
+// as the command clock's are.  Used for projectile forwarding and echoed in
+// the predict state.
 .float cmd_stamp_clock;
+.float cmd_stamp_fix;            // correction to fold into the stamp chain, announced
+.float cmd_stamp_fix_seq;        // the command it applies from
+.float cmd_stamp_lead_max;       // upper envelope of wire - chain over the current window
+.float cmd_stamp_lead_at;        // when that window closes
 float cmd_real_time;             // real `time` while the warp is active, else 0
 .float cmd_clock_skew;           // cmd_clock - real time, sent so the client can place world-time events
 .float cmd_clock_fix;            // correction to fold into the chain, announced before it applies

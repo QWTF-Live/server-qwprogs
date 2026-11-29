@@ -2797,16 +2797,21 @@ float SpawnProtectWouldStick(entity p) {
 // The command clock chains the msec the engine runs this command with
 // (input_timelength), which is the same length the client replays the frame
 // with, so the client's chain of echoed state time plus frame lengths equals
-// it exactly.  The wire stamp itself can't be used for this: with the
-// current client it steps by its own servo'd clock rather than by msec.
-// Anchored to real time at first use and whenever it drifts more than 50ms
-// from it; in between it is jitter-free.
+// it exactly.  The wire stamp itself can't be used for this: it is the time
+// of the server frame the command's packet acknowledged, which the client
+// does not know.  Anchored to real time at first use and when it is more than
+// CMD_CLOCK_SNAP from it; in between it moves only by the command lengths and
+// by corrections announced ahead, which the client folds in too.
+//
 // How far ahead of the world clock the chain's lower envelope may sit before a
 // correction pulls it back: half the frame KNOCK_LEAD covers, so the sawtooth
 // on top still lands inside the lead.  The window is long enough to see the
 // sawtooth's bottom at any client rate.
 const float CMD_CLOCK_LEAD_MAX = SERVER_FRAME_DT / 2;
 const float CMD_CLOCK_LEAD_WINDOW = 0.25;
+// How far the stamp chain may sit from the wire's upper envelope before it is
+// corrected onto it.  The envelope wanders ~15 ms window to window.
+const float CMD_STAMP_TOL = 0.020;
 
 static void CmdClock_Update() {
     self.cmd_len = input_timelength;
@@ -2876,10 +2881,41 @@ static void CmdClock_Update() {
         self.cmd_clock_fix_seq = self.cmd_sequence + CMD_CLOCK_LEAD;
     }
 
+    // The stamp chain.  No single wire stamp is a reference: one holds for
+    // every command of a bunched packet and the next fresh one jumps on, tens
+    // of milliseconds each way, and a chain that followed them would move
+    // unseen by the client for a round trip, a shot fired meanwhile credited
+    // differently on each side.  The wire's upper envelope over a window is
+    // steady (within ~15 ms), so the chain is held to that: a correction onto
+    // it is announced CMD_CLOCK_LEAD commands ahead, as the command clock's
+    // is, and the client folds it at the same command.
+    float wire = self.cmd_servertime;
     float sclk = self.cmd_stamp_clock + input_timelength;
-    if (!self.cmd_stamp_clock || self.cmd_servertime <= 0 || fabs(self.cmd_servertime - sclk) > 0.05)
-        sclk = self.cmd_servertime;
+    if (!self.cmd_stamp_clock || wire <= 0 || fabs(wire - sclk) > CMD_CLOCK_SNAP) {
+        sclk = wire;
+        self.cmd_stamp_fix = 0;
+        self.cmd_stamp_fix_seq = 0;
+        self.cmd_stamp_lead_at = 0;
+    } else if (self.cmd_stamp_fix_seq && self.cmd_sequence >= self.cmd_stamp_fix_seq) {
+        sclk += self.cmd_stamp_fix;
+        self.cmd_stamp_fix = 0;
+        self.cmd_stamp_fix_seq = 0;
+        self.cmd_stamp_lead_at = 0;   // the window so far measured the old chain
+    }
     self.cmd_stamp_clock = sclk;
+    if (sclk > 0) {
+        float ahead = wire - sclk;
+        if (time >= self.cmd_stamp_lead_at) {
+            if (!self.cmd_stamp_fix_seq && self.cmd_stamp_lead_at &&
+                fabs(self.cmd_stamp_lead_max) > CMD_STAMP_TOL) {
+                self.cmd_stamp_fix = self.cmd_stamp_lead_max;
+                self.cmd_stamp_fix_seq = self.cmd_sequence + CMD_CLOCK_LEAD;
+            }
+            self.cmd_stamp_lead_max = ahead;
+            self.cmd_stamp_lead_at = time + CMD_CLOCK_LEAD_WINDOW;
+        } else
+            self.cmd_stamp_lead_max = max(self.cmd_stamp_lead_max, ahead);
+    }
 }
 
 // Feign water, jump and pause work precede movement once per command.
@@ -3410,6 +3446,10 @@ static void Ghost_Carry(entity from, entity to) {
     to.cmd_clock_k = from.cmd_clock_k;
     to.cmd_clock_last = from.cmd_clock_last;
     to.cmd_stamp_clock = from.cmd_stamp_clock;
+    to.cmd_stamp_fix = from.cmd_stamp_fix;
+    to.cmd_stamp_fix_seq = from.cmd_stamp_fix_seq;
+    to.cmd_stamp_lead_max = from.cmd_stamp_lead_max;
+    to.cmd_stamp_lead_at = from.cmd_stamp_lead_at;
     to.cmd_clock_lead_min = from.cmd_clock_lead_min;
     to.cmd_clock_lead_at = from.cmd_clock_lead_at;
     to.dn_retirements = from.dn_retirements;

@@ -410,6 +410,8 @@ struct predict_tf_state {
         float cmd_clock_skew;
     float cmd_clock_fix;
     float cmd_clock_fix_seq;
+    float cmd_stamp_fix;         // the stamp chain's, announced the same way
+    float cmd_stamp_fix_seq;
 
         // The pusher the player stood on when this state was recorded, if any
         // (Predict_RecordRide): which, the player's offset from its origin, and
@@ -872,10 +874,14 @@ static float Prediction_ChangedMask(entity player, entity src) {
     // The correction is an entity field with no top-level twin in the predict
     // state, so it is compared by hand against the pmove shadow.
     if (player.predict_state.pmove.cmd_clock_fix != src.cmd_clock_fix ||
-        player.predict_state.pmove.cmd_clock_fix_seq != src.cmd_clock_fix_seq) {
+        player.predict_state.pmove.cmd_clock_fix_seq != src.cmd_clock_fix_seq ||
+        player.predict_state.pmove.cmd_stamp_fix != src.cmd_stamp_fix ||
+        player.predict_state.pmove.cmd_stamp_fix_seq != src.cmd_stamp_fix_seq) {
         mask |= FOWP_CLOCKFIX;
         player.predict_state.pmove.cmd_clock_fix = src.cmd_clock_fix;
         player.predict_state.pmove.cmd_clock_fix_seq = src.cmd_clock_fix_seq;
+        player.predict_state.pmove.cmd_stamp_fix = src.cmd_stamp_fix;
+        player.predict_state.pmove.cmd_stamp_fix_seq = src.cmd_stamp_fix_seq;
     }
 
     src.trace_default = dimension_default;
@@ -902,7 +908,8 @@ static float Prediction_ChangedMask(entity player, entity src) {
     // A lost announcement cannot be repaired after its command has run.
     // Keep the current correction with every seed until the last announced
     // command is covered. This also repeats a cancellation before that command.
-    player.pred_clock_fix_until = max(player.pred_clock_fix_until, player.cmd_clock_fix_seq);
+    player.pred_clock_fix_until = max(player.pred_clock_fix_until,
+                                      max(player.cmd_clock_fix_seq, player.cmd_stamp_fix_seq));
     if (player.cmd_sequence < player.pred_clock_fix_until)
         mask |= FOWP_CLOCKFIX;
     else
@@ -1185,6 +1192,8 @@ void TFL_RecvPredictState() {
     if (mask & FOWP_CLOCKFIX) {
         COMM_PM(Float, cmd_clock_fix);
         COMM_PM(Float, cmd_clock_fix_seq);
+        COMM_PM(Float, cmd_stamp_fix);
+        COMM_PM(Float, cmd_stamp_fix_seq);
     }
 
     if (mask & FOWP_PMOVE) {

@@ -2207,8 +2207,10 @@ static void RenderPipeLockout(float new_lockout) {
 
 void W_FireGrenade(int gren_type) {
     entity proj = PP_CreateProjectile(FPP_GRENADE, PM_Org());
-    proj.fpp.gren_type = gren_type;
-    FPP_ApplyGrenadeProperties(proj);
+    if (proj) {   // none with projectile prediction off
+        proj.fpp.gren_type = gren_type;
+        FPP_ApplyGrenadeProperties(proj);
+    }
 
     if (gren_type == GREN_PIPE)
         RenderPipeLockout(TRUE);
@@ -2354,6 +2356,11 @@ static void WP_ExplodeGren() {
     int type_index = (tfstate & TFSTATE_GREN1_PRIMED) ? 0 : 1;
     int gren_type = FO_ClassGren(pstate_pred.playerclass, type_index)->id;
     entity gren = PP_CreateProjectile(FPP_HANDGRENADE, gren_org, CP_DROP);
+    // None with projectile prediction off, and the server's copy carries the
+    // blast.  The null entity is the read-only world: Phys_Sim on it is a
+    // bad pointer write, which ends the game.
+    if (!gren)
+        return;
     gren.fpp.gren_type = gren_type;
     FPP_ApplyGrenadeProperties(gren);
 
@@ -2443,8 +2450,10 @@ static void W_ThrowGren(float is_throw) {
             // Where the server spawns it: the thrower's origin on this command
             // (FO_SpawnThrownGrenade does setorigin(proj, user.origin)).
             entity gren = PP_CreateProjectile(FPP_HANDGRENADE, PM_Org(), CP_GREN1);
-            gren.fpp.gren_type = gren_type;
-            FPP_ApplyGrenadeProperties(gren);
+            if (gren) {
+                gren.fpp.gren_type = gren_type;
+                FPP_ApplyGrenadeProperties(gren);
+            }
         } else {
             PredProj_Sound(FPP_HANDGRENADE);   // what the copy would have played
         }

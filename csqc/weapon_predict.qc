@@ -2246,7 +2246,7 @@ static void W_PrimeGren(float index) {
         return;  // No grenades left
 
     *gc -= 1;
-    pstate_pred.tfstate |= index ? TFSTATE_GREN1_PRIMED : TFSTATE_GREN2_PRIMED;
+    pstate_pred.tfstate |= index ? TFSTATE_GREN2_PRIMED : TFSTATE_GREN1_PRIMED;
 
     pstate_pred.primed_gren_type = FO_ClassGren(pstate_pred.playerclass, index)->id;
 

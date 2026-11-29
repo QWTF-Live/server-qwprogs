@@ -61,3 +61,10 @@ float ServerIsStaging() {
 float ServerIsLeague() {
     return ServerRegion() == kRegionLeague;
 }
+
+// A pug, run either way: quadmode (what the pug bot sets up today) or the
+// standalone pug mode replacing it.  Only valid once Pug_Init has run, since
+// that is where pugmode is read.
+float PugGame() {
+    return quadmode || pugmode;
+}

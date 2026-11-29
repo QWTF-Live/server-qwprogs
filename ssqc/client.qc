@@ -264,15 +264,19 @@ void ActivateOrgGame() {
 
     if (CF_GetSetting("nbnc", "new_balance_no_cap", "0"))
         tf_config.new_balance_flags |= NBF_NO_CAP;
+}
 
-    if (UseMinPing()) {
-        min_ping_limit_ms = CF_GetSetting("mplm", "min_ping_limit_ms", "50");
+// Pugs and duels.  Called after Pug_Init, which is what sets pugmode.
+static void SetupMinPing() {
+    if (!(PugGame() || duelmode) || !UseMinPing())
+        return;
 
-        // Default to 100 for league games when not set
-        if (ServerIsLeague()) {
-            if (CF_GetSetting("mpm", "min_ping_ms", "-1") == -1)
-                localcmd("localinfo mpm 100\n");
-        }
+    min_ping_limit_ms = CF_GetSetting("mplm", "min_ping_limit_ms", "50");
+
+    // Default to 100 for league games when not set
+    if (ServerIsLeague()) {
+        if (CF_GetSetting("mpm", "min_ping_ms", "-1") == -1)
+            localcmd("localinfo mpm 100\n");
     }
 }
 
@@ -1026,6 +1030,7 @@ void () DecodeLevelParms = {
     // nowhere else in here, so setting it this late costs nothing.
     // No-op unless localinfo "pug" is set; see ssqc/pug.qc.
     Pug_Init();
+    SetupMinPing();
 
     Config_Final();
 };

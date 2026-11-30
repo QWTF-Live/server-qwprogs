@@ -1145,6 +1145,7 @@ noref void CSQC_Input_Frame() {
 
     InputFrameDebounce();
     Sync_GameState();
+    Race_FollowInput(fo_hud_menu_active);
 
     // Handle zoom
     float prev_zoomed_in = zoomed_in;

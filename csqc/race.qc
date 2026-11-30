@@ -1277,6 +1277,28 @@ void Race_GhostCamera(entity g, float mode, float dt) {
     setproperty(VF_ANGLES, cang);
 }
 
+float race_follow_free;     // a showcase watcher broke off the ghost to fly free
+
+static float Race_ShowWatching() {
+    return CVARF(fo_race_follow) && Race_Showcase() && game_state.is_spectator &&
+           player_localentnum == player_localnum + 1;
+}
+
+// Attack toggles a showcase watcher between the ghost and flying free, as it
+// does a spectator tracking a player.  The press is taken here, not sent.
+void Race_FollowInput(float menu) {
+    static float held;
+    float down = input_buttons & BUTTON_ATTACK;
+    if (!Race_ShowWatching()) {
+        held = down;
+        return;
+    }
+    if (down && !held && !menu)
+        race_follow_free = !race_follow_free;
+    held = down;
+    input_buttons &= ~BUTTON_ATTACK;
+}
+
 // After the engine's spectator view is set: a free-flying spectator follows
 // the showcase ghost, from behind (fo_race_follow 1) or its eyes (2).  One
 // tracking a player, or anyone in the game, keeps their own view.
@@ -1284,7 +1306,7 @@ void Race_GhostCamera(entity g, float mode, float dt) {
 // skipped by its own predraw, which runs inside addentities.
 void Race_ShowEyesPrepare() {
     race_show_eyes = FALSE;
-    if (CVARF(fo_race_follow) != 2 || !Race_Showcase() || !game_state.is_spectator ||
+    if (CVARF(fo_race_follow) != 2 || race_follow_free || !Race_Showcase() || !game_state.is_spectator ||
         player_localentnum != player_localnum + 1)
         return;
     entity g = Race_GoldGhost();
@@ -1297,8 +1319,7 @@ void Race_ShowEyesPrepare() {
 void Race_ShowView() {
     static float follow_sent;
     float mode = CVARF(fo_race_follow);
-    float follow = (mode && Race_Showcase() && game_state.is_spectator &&
-                    player_localentnum == player_localnum + 1);
+    float follow = (Race_ShowWatching() && !race_follow_free);
     // The server moves a follower with the ghost, so what is around the
     // ghost (doors, flags, their sounds) is sent.
     if (follow != follow_sent) {

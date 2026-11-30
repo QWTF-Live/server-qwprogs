@@ -1308,6 +1308,7 @@ float (string raw, string arg1, string arg2, string arg3) ParseCmds = {
                 processedCmd = TRUE;
                 break;
             case "updateserver":
+                Admin_UpdateServerCheck();
                 Admin_UpdateServer();
                 processedCmd = TRUE;
                 break;

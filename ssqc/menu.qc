@@ -1047,6 +1047,7 @@ void () PubMode;
 void () DuelMode;
 void () RestartMap;
 void () Admin_UpdateServer;
+void () Admin_UpdateServerCheck;
 void () Menu_Admin =
 {
     if(self.is_admin) {
@@ -1413,6 +1414,7 @@ void (float inp) Menu_Admin_Input =
                     RestartMap();
                     break;
                 case 9:
+                    Admin_UpdateServerCheck();
                     Admin_UpdateServer();
                     break;
             }

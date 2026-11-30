@@ -193,6 +193,52 @@ void () Admin_UpdateServer = {
     fclose(filehandle);
 };
 
+// Update Server from the admin menu or command also says whether it brought a
+// newer csqc. After syncing the progs, the updater writes the *csprogs
+// checksum of the csprogs.dat this shard will load at its next map to
+// data/csprogs_available; that is compared with the one running now.
+void () Admin_UpdateServerCheck_Think = {
+    string avail = "";
+    filestream fh = fopen("csprogs_available", FILE_READ);
+    if (fh >= 0) {
+        avail = strtrim(fgets(fh));
+        fclose(fh);
+    }
+
+    if (avail != "" && avail != "pending") {
+        if (avail != infokey(world, "*csprogs"))
+            bprint(PRINT_HIGH, "Newer CSQC available, loads on the next map\n");
+        else
+            bprint(PRINT_HIGH, "CSQC is up to date\n");
+        remove(self);
+        return;
+    }
+
+    if (time > self.attack_finished) {
+        bprint(PRINT_HIGH, "No word from the updater on the CSQC\n");
+        remove(self);
+        return;
+    }
+    self.nextthink = time + 1;
+};
+
+// Call before Admin_UpdateServer: the file is marked pending ahead of the
+// request, so an answer left over from an earlier update is never read as
+// this one's.
+void () Admin_UpdateServerCheck = {
+    filestream fh = fopen("csprogs_available", FILE_WRITE);
+    if (fh >= 0) {
+        fputs(fh, "pending\n");
+        fclose(fh);
+    }
+
+    entity e = spawn();
+    e.classname = "update_check";
+    e.think = Admin_UpdateServerCheck_Think;
+    e.nextthink = time + 1;
+    e.attack_finished = time + 90;   // stats and progs sync first; allow for a slow S3
+};
+
 void () Admin_Pause = {
     if (!is_paused) {
         setpause(1);

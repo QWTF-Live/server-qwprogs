@@ -2278,8 +2278,12 @@ static void Race_ViewFrame() {
         race_view_time = time;
     }
     // `time`, not frametime, which sv_maxtic caps when frames run long.
+    // At the end it stops, as the page's clock does: a seek from there stays
+    // stopped until the page plays.
     if (race_view_play)
         race_view_ms = min(race_view_ms + (time - race_view_time) * 1000, Race_ViewEndMs());
+    if (race_view_ms >= Race_ViewEndMs())
+        race_view_play = FALSE;
     race_view_time = time;
     Race_ViewClock(race_view_ms);
     if (race_view_ms >= 0)

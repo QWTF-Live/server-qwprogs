@@ -22,20 +22,18 @@ void Race_SpectatorConnect();
 // with no team.  A team refused after the join puts them back.
 //
 // Not where the engine could not bring you back: `join` refuses on a server
-// with a player password and `observe` on one with a spectator password, and a
-// client without Z_EXT_JOIN_OBSERVE (qwbot) can do neither.  Those keep the
-// teamless player.  Race mode keeps its own queue of waiting players.
+// with a player password and `observe` on one with a spectator password.
+// Those keep the teamless player.  So does a client without join/observe
+// (qwbot): the engine refuses its observe.  Race mode keeps its own queue of
+// waiting players.
 //
-// Needs the engine fork's 4b903cd5d: it reports *z_ext, which the connect
-// strips from userinfo, and lets the mod's own join/observe skip the 2 s lock
-// between them.  An engine without it reads *z_ext empty, so this stays off.
-#define Z_EXT_JOIN_OBSERVE  32
-
+// The engine locks join/observe for 2 s after either.  The fork's 4b903cd5d
+// lets the mod's own skip it; without it a team picked within 2 s of being
+// moved to spectator is refused with "Please wait", and a refused team leaves
+// the player teamless rather than back in spectator.
 float Spec_Supported(entity p) {
     if (!(PugGame() || duelmode))
         return FALSE;   // pub keeps its teamless players
-    if (!(infokeyf(p, "*z_ext") & Z_EXT_JOIN_OBSERVE))
-        return FALSE;
     if (infokeyf(world, "needpass") & 3)
         return FALSE;
     return !race_mode;

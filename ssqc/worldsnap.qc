@@ -88,6 +88,9 @@ static float WS_IsCandidate(entity e) {
     // at the settle point.
     if (e.classname == "tdeath" || WS_IsClient(e.owner))
         return FALSE;
+    // A spawn's teleport fog frees itself 0.2 s later, behind dremove's back.
+    if (e.classname == "tfog")
+        return FALSE;
     return TRUE;
 }
 
@@ -229,10 +232,44 @@ float WS_Park(entity e) {
     return TRUE;
 }
 
+// Drop members that were freed after all (a raw remove), or whose edict now
+// holds something else: restoring into either is a crash or a corruption.
+// The world hash is then that of the members left.
+static void WS_Prune() {
+    float j = 0, gone = 0;
+    for (float i = 0; i < ws_n; i++) {
+        entity m = ws_member[i];
+        if (wasfreed(m) || !m.race_member) {
+            if (gone < 3)
+                race_log("race: member e%d gone: %s\n", num_for_edict(m), substring(ws_snap[i], 0, 100));
+            gone++;
+            strunzone(ws_snap[i]);
+            ws_snap[i] = string_null;
+            continue;
+        }
+        if (j != i) {
+            ws_member[j] = m;
+            ws_snap[j] = ws_snap[i];
+            ws_snap[i] = string_null;
+            ws_restored[j] = ws_restored[i];
+            ws_t_parsed[j] = ws_t_parsed[i];
+            ws_t_rebased[j] = ws_t_rebased[i];
+        }
+        j++;
+    }
+    if (!gone)
+        return;
+    ws_n = j;
+    if (ws_world_hash)
+        strunzone(ws_world_hash);
+    ws_world_hash = strzone(WS_HashSnapshot());
+}
+
 // Digest of the world as it stands, with this reset's time shift taken back
 // out of the members it restored: equal to world_hash exactly when the
 // restore reproduced the snapshot.
 string WS_Digest() {
+    WS_Prune();
     string h = "";
     for (float i = 0; i < ws_n; i++) {
         entity e = ws_member[i];
@@ -267,6 +304,8 @@ float WS_Restore() {
         }
         e = next;
     }
+
+    WS_Prune();
 
     // 2. Members whose dump differs, and those with a timer pending since the
     //    snapshot, so every pending timer has the same time left whichever

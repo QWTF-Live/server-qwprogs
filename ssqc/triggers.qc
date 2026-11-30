@@ -236,6 +236,7 @@ void () play_teleport = {
 
 void (vector org) spawn_tfog = {
     s = spawn();
+    s.classname = "tfog";   // race's world snapshot leaves it out
     s.origin = org;
     s.nextthink = time + 0.2;
     s.think = play_teleport;

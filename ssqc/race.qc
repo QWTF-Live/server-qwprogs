@@ -1954,6 +1954,17 @@ float Race_HoldsLevelChange() {
     return TRUE;
 }
 
+// The showcase is drawn from its ghost, but a spectator is sent what their
+// own position sees: the flags, buttons and doors where the ghost goes were
+// missing.  The map's entities are sent everywhere instead; before the
+// snapshot, so every restore keeps it.
+static void Race_SendWorld() {
+    float clients = cvar("maxclients");
+    for (entity e = nextent(world); e; e = nextent(e))
+        if (num_for_edict(e) > clients && !e.pvsflags)
+            e.pvsflags = PVSF_IGNOREPVS;
+}
+
 void Race_Frame() {
     if (!race_mode)
         return;
@@ -1966,8 +1977,10 @@ void Race_Frame() {
     // After DoorNet has given the doors their companions: the snapshot then
     // holds each door's dn_net, dn_serial and customizer, and every restore
     // puts them back, instead of wiping them and losing door prediction.
-    if (!ws_ready && time >= RACE_SNAP_SETTLE_S && dn_ready)
+    if (!ws_ready && time >= RACE_SNAP_SETTLE_S && dn_ready) {
+        Race_SendWorld();
         WS_Snapshot();
+    }
 
     entity p = race_racer;
     if (p && (!(p.flags & FL_CLIENT) || p.has_disconnected)) {

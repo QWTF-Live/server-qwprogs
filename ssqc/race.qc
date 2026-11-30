@@ -1907,11 +1907,17 @@ static vector race_show_at;
 static float race_show_has_at;
 .float race_follow;     // a spectator whose view follows the showcase (cmd racefollow)
 
+// A spectator, or a player waiting with no team (noclip, not solid): the
+// client calls both a spectator and follows the showcase from either.
+static float Race_Watcher(entity p) {
+    return p.is_spectator || (!p.team_no && p != race_racer);
+}
+
 // Each command of a spectator following the showcase: their real position is
 // the ghost's, so the server sends what is around it, sounds included, not
 // what is around wherever they were.
 void Race_SpectatorFollow() {
-    if (race_mode && race_show && race_show_has_at && self.race_follow && self.is_spectator) {
+    if (race_mode && race_show && race_show_has_at && self.race_follow && Race_Watcher(self)) {
         setorigin(self, race_show_at);
         self.velocity = '0 0 0';
     }
@@ -2189,7 +2195,7 @@ float Race_ClientCommand(string cmd, string a1) {
             Race_CardOff();
             return TRUE;
         case "racefollow":
-            self.race_follow = (self.is_spectator && stof(a1) != 0);
+            self.race_follow = (stof(a1) != 0);
             return TRUE;
         case "unrace":
             if (self == race_racer)

@@ -163,6 +163,18 @@ static void Race_GhostFlag(float c) {
         }
     }
 }
+// The race view has no course: the flag blue takes, as the derived cap's.
+static void Race_ViewFlag() {
+    rg_flag_model = "";
+    rg_flag_skin = 0;
+    for (entity item = find(world, classname, "item_tfgoal"); item; item = find(item, classname, "item_tfgoal")) {
+        if (item.team_no == 1 && item.goal_no) {
+            rg_flag_model = item.mdl != "" ? item.mdl : item.model;
+            rg_flag_skin = item.skin;
+            return;
+        }
+    }
+}
 static float race_delta_hold;   // an exact split delta is shown until then
 
 static void Race_MsgBegin(float kind) {
@@ -807,6 +819,14 @@ void Race_Init() {
     if (!race_mode)
         return;
     race_refused = "";
+    race_view = CF_GetSetting("rview", "race_view", "off");
+    if (race_view) {
+        // Nothing is raced, so nothing is claimed, posted or signed in for.
+        race_map = strzone(strtolower(mapname));
+        login_required = FALSE;
+        race_log("race: view of %s\n", race_map);
+        return;
+    }
     if (CF_GetSetting("pmqc", "pmove_qc", "1") != 1)
         race_refused = "pmove_qc must be 1";
     else if (!cvar("sv_bigcoords"))
@@ -884,6 +904,8 @@ static void Race_Occupied(entity pe) {
 // Every team join passes here first (TeamFortress_TeamSet_Options).  The
 // racer is always blue; nobody else can join while someone races.
 float Race_TeamJoin(entity pe) {
+    if (race_view)
+        return FALSE;
     if (pe.tfl_id == "") {
         sprint(pe, PRINT_HIGH, "Race needs a login. Get your login token at http://discord.qwtf.live\n");
         return FALSE;
@@ -1883,17 +1905,19 @@ static void Race_ShowStop() {
 // Start a pass of the course's best run.  FALSE when it has none mirrored.
 static float Race_ShowStart() {
     float c = race_course;
-    if (c < 0 || c >= race_ncourses)
-        return FALSE;
     float best = 0, best_us = 0;
-    for (float cls = 1; cls <= 9; cls++) {
-        if (RG_FindRow(rc_slug[c], rc_rev[c], cls) && (!best || rg_time_us < best_us)) {
-            best = cls;
-            best_us = rg_time_us;
+    if (!race_view) {
+        if (c < 0 || c >= race_ncourses)
+            return FALSE;
+        for (float cls = 1; cls <= 9; cls++) {
+            if (RG_FindRow(rc_slug[c], rc_rev[c], cls) && (!best || rg_time_us < best_us)) {
+                best = cls;
+                best_us = rg_time_us;
+            }
         }
+        if (!best)
+            return FALSE;
     }
-    if (!best)
-        return FALSE;
     if (race_body_acted) {
         WS_Restore();
         team1score = team2score = team3score = team4score = 0;
@@ -1901,15 +1925,24 @@ static float Race_ShowStart() {
         flag_update = time;
         race_body_acted = FALSE;
     }
-    Race_GhostFlag(c);
     race_gen_counter = (race_gen_counter + 1) & 255;
-    if (!RG_StartShow(rc_slug[c], rc_rev[c], best, race_gen_counter))
-        return FALSE;
+    string slug = "view";
+    if (race_view) {
+        Race_ViewFlag();
+        best = RG_StartView(race_gen_counter);
+        if (!best)
+            return FALSE;
+    } else {
+        Race_GhostFlag(c);
+        slug = rc_slug[c];
+        if (!RG_StartShow(slug, rc_rev[c], best, race_gen_counter))
+            return FALSE;
+    }
     race_show = TRUE;
     Race_BodyStart(best);
     race_show_t0 = time + RACE_SHOW_PREROLL_S;
     race_show_end_at = 0;
-    race_log("race: showcase %s %s %s\n", rc_slug[c], rg_name, Race_FormatUs(rg_time_us));
+    race_log("race: showcase %s %s %s\n", slug, rg_name, Race_FormatUs(rg_time_us));
     return TRUE;
 }
 

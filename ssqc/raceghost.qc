@@ -84,6 +84,16 @@ float rg_nghost;
 
 static string RG_Dir() { return strcat("race/in/", race_map, "/"); }
 
+// The web viewer's own server (localinfo race_view, set by the viewer's
+// config): it plays the runs the page lists, from the files the page serves
+// (qwtf-logs lib/race/view.rb), in place of the mirror.
+float race_view;
+static string RG_TraceFile(string stem) {
+    if (race_view)
+        return strcat("raceview/", stem, ".rtl");
+    return strcat(RG_Dir(), "g_", stem, ".rtl");
+}
+
 // A board file of the mirror, or -1.  The publisher writes the map's files for
 // one BSP, that of its latest run, and names it on a first `bsp <sha1>` line;
 // files for another BSP are as good as none here: no board, no PBs, and every
@@ -338,7 +348,7 @@ static float RG_PastTime(int time_us, float t_ms) {
 // nested one.
 static void RG_LoadGold(string slug, float rev) {
     RGP_Free();
-    filestream fh = fopen(strcat(RG_Dir(), "g_", rg_stem, ".rtl"), FILE_READ);
+    filestream fh = fopen(RG_TraceFile(rg_stem), FILE_READ);
     if (fh < 0)
         return;
     rgp_t = memalloc(sizeof(float) * RGP_MAX);
@@ -866,13 +876,13 @@ static void RG_Unlist(float i) {
     rg_ghost[rg_nghost] = world;
 }
 
-// A ghost from in/<map>/g_<stem>.rtl, at its t = 0 pose.  Missing file or a
+// A ghost from in/<map>/g_<stem>.rtl (RG_TraceFile), at its t = 0 pose.  Missing file or a
 // bad header: no ghost (8.2), world.
 static entity RG_Open(float slot, string stem, string name, string tfl, int time_us, float cls, float gen,
                       entity own) {
     if (rg_nghost >= RG_MAX)
         return world;
-    filestream fh = fopen(strcat(RG_Dir(), "g_", stem, ".rtl"), FILE_READ);
+    filestream fh = fopen(RG_TraceFile(stem), FILE_READ);
     if (fh < 0) {
         race_log("race: ghost %s not mirrored\n", stem);
         return world;
@@ -1039,6 +1049,37 @@ float RG_StartShow(string slug, float rev, float cls, float gen) {
         if (RG_IsViewer(v) && RG_RunsCSQC(v))
             RG_OpenPersonal(v, FALSE);
     return TRUE;
+}
+
+// The race view's showcase: every run raceview/list.txt lists,
+//   run <stem> <slot> <class> <time_us> <name, %-encoded> ...
+// (RACE VIEW CONTRACT v1), the first -- the fastest -- as the path the body
+// follows.  Its class, or 0 when none would open.
+float RG_StartView(float gen) {
+    RG_Begin("", 0, 0, gen, TRUE);
+    RG_SetGold(-1, 0);
+    filestream fh = fopen("raceview/list.txt", FILE_READ);
+    if (fh < 0)
+        return 0;
+    string l;
+    while ((l = fgets(fh))) {
+        if (tokenize(l) < 6 || argv(0) != "run")
+            continue;
+        string stem = argv(1), name = uri_unescape(argv(5));
+        float cls = stof(argv(3));
+        int us = stoi(argv(4));
+        entity g = RG_Open(stof(argv(2)), stem, name, "", us, cls, gen, world);
+        if (g && !rgs_ghost) {
+            rgs_ghost = g;
+            RGS_Push(g.rg_r);  // the t = 0 pose RG_Open applied
+            rg_stem = strzone(stem);
+            rg_name = strzone(name);
+            rg_time_us = us;
+            rg_class = cls;
+        }
+    }
+    fclose(fh);
+    return rgs_ghost ? rg_class : 0;
 }
 
 // The longest run among the ghosts playing, in us: the showcase holds its

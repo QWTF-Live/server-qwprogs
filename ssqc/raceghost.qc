@@ -713,7 +713,7 @@ static float RG_ReadNext(entity g) {
 // (race.qc), which has to be where the ghost is drawn, RG_LEAD_MS behind the
 // read.  A ring: the lead is far shorter than it.
 const float RGS_N = 256;
-static float rgs_t[RGS_N], rgs_fl[RGS_N];
+static float rgs_t[RGS_N], rgs_fl[RGS_N], rgs_yaw[RGS_N];
 static vector rgs_o[RGS_N];
 static float rgs_n;
 static entity rgs_ghost;        // the showcase's ghost, whose path this is
@@ -764,10 +764,18 @@ float RG_ShowSample(float i, float ms, __out vector o, __out float disc) {
     return TRUE;
 }
 
+// Sample i of the showcase path's yaw in degrees; 0 when it has left the ring.
+float RG_ShowYaw(float i) {
+    if (i < 0 || i >= rgs_n || i < rgs_n - RGS_N)
+        return 0;
+    return rgs_yaw[i % RGS_N];
+}
+
 static void RGS_Push(RG_Reader *r) {
     float k = rgs_n % RGS_N;
     rgs_t[k] = r->t;
     rgs_fl[k] = r->fl;
+    rgs_yaw[k] = r->yaw * (360 / 65536);
     rgs_o[k] = [r->x, r->y, r->z] * (1 / 8);
     rgs_n++;
 }

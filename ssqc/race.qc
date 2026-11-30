@@ -1765,30 +1765,37 @@ static void Race_UpdateDelta(entity p) {
 // ---------------------------------------------------------------- idle showcase
 // The showcase's body: with nobody racing, the ghost opens what its racer
 // opened.  Each frame it sweeps from where it was to where the ghost is
-// drawn, and every door trigger field and button that sweep meets is touched
-// as the racer touched it: a blue player of the run's class.  Nothing else
-// reacts to it -- the flag stays the one drawn on the ghost (8.3) -- and it
-// is a player only for the length of each touch, so nothing that looks for
-// players finds it.  The world restore before the next pass, or before a
-// racer's hold, puts back everything it moved.
+// drawn, and every door trigger field, button, plat trigger and
+// trigger_multiple/once that sweep meets is touched as the racer touched it:
+// a blue player of the run's class, alive, facing the way the run faced
+// (trigger_multiple's angle test).  Nothing else reacts to it -- the flag
+// stays the one drawn on the ghost (8.3) -- and it is a player only for the
+// length of each touch, so nothing that looks for players finds it.  The
+// world restore before the next pass, or before a racer's hold, puts back
+// everything it moved.
 void() door_trigger_touch;
 void() button_touch;
+void() plat_center_touch;
+void() multi_touch;
 const float RACE_BODY_MAX = 128;
 static entity race_body;
 static entity race_body_ent[RACE_BODY_MAX];
 static float race_body_n, race_body_ms, race_body_acted, race_show_cls;
 static vector race_body_at;
 
+// trigger_secret counts secrets for the whole server; no other
+// trigger_multiple-like touch is left out.
 static void Race_BodyStart(float cls) {
     race_show_cls = cls;
     race_body_ms = -1;
     race_body_n = 0;
     for (entity e = nextent(world); e && race_body_n < RACE_BODY_MAX; e = nextent(e))
-        if (e.touch == door_trigger_touch || e.touch == button_touch)
+        if (e.touch == door_trigger_touch || e.touch == button_touch || e.touch == plat_center_touch
+            || (e.touch == multi_touch && e.classname != "trigger_secret"))
             race_body_ent[race_body_n++] = e;
 }
 
-static void Race_BodyTouch(entity e, vector o) {
+static void Race_BodyTouch(entity e, vector o, float yaw) {
     entity b = race_body;
     if (!b) {
         b = race_body = spawn();
@@ -1798,6 +1805,8 @@ static void Race_BodyTouch(entity e, vector o) {
     b.health = 100;
     b.playerclass = race_show_cls;
     b.team_no = 1;
+    b.deadflag = DEAD_NO;
+    b.angles = b.v_angle = [0, yaw, 0];
     setorigin(b, o);
     setsize(b, VEC_HULL_MIN, VEC_HULL_MAX);
     entity os = self, oo = other, oa = activator;
@@ -1814,6 +1823,7 @@ static void Race_BodyTouch(entity e, vector o) {
 // The path since the last frame, through each sample between: a chord across
 // frames cuts the corner where the run bounced off a button.  Samples are
 // stored to 1/8 unit, so a solid is met an eighth further out than the move.
+// Each segment carries the run's yaw at its end.
 const float RACE_BODY_SEGS = 32;
 static void Race_BodyFrame(float ms) {
     vector o;
@@ -1821,6 +1831,7 @@ static void Race_BodyFrame(float ms) {
     if (!RG_ShowAt(race_body_ms, ms, o, jumped))
         return;
     vector from[RACE_BODY_SEGS], to[RACE_BODY_SEGS];
+    float yaw[RACE_BODY_SEGS];
     float n = 0;
     if (race_body_ms >= 0) {
         vector at = race_body_at, p;
@@ -1828,6 +1839,7 @@ static void Race_BodyFrame(float ms) {
         for (float k = RG_ShowFirst(race_body_ms); RG_ShowSample(k, ms, p, disc); k++) {
             if (!disc && n < RACE_BODY_SEGS - 1) {
                 from[n] = at;
+                yaw[n] = RG_ShowYaw(k);
                 to[n++] = p;
             }
             at = p;
@@ -1836,6 +1848,7 @@ static void Race_BodyFrame(float ms) {
     } else {
         from[n] = o;
     }
+    yaw[n] = RG_ShowYaw(RG_ShowFirst(ms) - 1);
     to[n++] = o;
     race_body_ms = ms;
     race_body_at = o;
@@ -1849,7 +1862,7 @@ static void Race_BodyFrame(float ms) {
         for (float j = 0; j < n; j++) {
             if (Race_SweepFraction(from[j], to[j], VEC_HULL_MIN, VEC_HULL_MAX, bmin, bmax,
                                    grow + 0.125) >= 0) {
-                Race_BodyTouch(e, to[j]);
+                Race_BodyTouch(e, to[j], yaw[j]);
                 break;
             }
         }

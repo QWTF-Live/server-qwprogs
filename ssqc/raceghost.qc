@@ -746,6 +746,24 @@ float RG_ShowAt(float since, float ms, __out vector o, __out float jumped) {
     return TRUE;
 }
 
+// The ring index of the showcase path's first sample after `since`.
+float RG_ShowFirst(float since) {
+    float i = rgs_n, oldest = max(0, rgs_n - RGS_N);
+    while (i > oldest && rgs_t[(i - 1) % RGS_N] > since)
+        i--;
+    return i;
+}
+
+// Sample i of the showcase path, if it is in the ring and at or before ms;
+// `disc` when a discontinuity (a teleport) leads into it.
+float RG_ShowSample(float i, float ms, __out vector o, __out float disc) {
+    if (i >= rgs_n || i < rgs_n - RGS_N || rgs_t[i % RGS_N] > ms)
+        return FALSE;
+    o = rgs_o[i % RGS_N];
+    disc = rgs_fl[i % RGS_N] & RTL_FL_DISCONT;
+    return TRUE;
+}
+
 static void RGS_Push(RG_Reader *r) {
     float k = rgs_n % RGS_N;
     rgs_t[k] = r->t;

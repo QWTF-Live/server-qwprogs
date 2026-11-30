@@ -1813,12 +1813,32 @@ static void Race_BodyTouch(entity e, vector o) {
     race_body_acted = TRUE;
 }
 
+// The path since the last frame, through each sample between: a chord across
+// frames cuts the corner where the run bounced off a button.  Samples are
+// stored to 1/8 unit, so a solid is met an eighth further out than the move.
+const float RACE_BODY_SEGS = 32;
 static void Race_BodyFrame(float ms) {
     vector o;
     float jumped;
     if (!RG_ShowAt(race_body_ms, ms, o, jumped))
         return;
-    vector from = (race_body_ms < 0 || jumped) ? o : race_body_at;
+    vector from[RACE_BODY_SEGS], to[RACE_BODY_SEGS];
+    float n = 0;
+    if (race_body_ms >= 0) {
+        vector at = race_body_at, p;
+        float disc;
+        for (float k = RG_ShowFirst(race_body_ms); RG_ShowSample(k, ms, p, disc); k++) {
+            if (!disc && n < RACE_BODY_SEGS - 1) {
+                from[n] = at;
+                to[n++] = p;
+            }
+            at = p;
+        }
+        from[n] = at;
+    } else {
+        from[n] = o;
+    }
+    to[n++] = o;
     race_body_ms = ms;
     race_body_at = o;
     for (float i = 0; i < race_body_n; i++) {
@@ -1828,8 +1848,13 @@ static void Race_BodyFrame(float ms) {
         vector bmin, bmax;
         float grow;
         Race_TouchBox(e, bmin, bmax, grow);
-        if (Race_SweepFraction(from, o, VEC_HULL_MIN, VEC_HULL_MAX, bmin, bmax, grow) >= 0)
-            Race_BodyTouch(e, o);
+        for (float j = 0; j < n; j++) {
+            if (Race_SweepFraction(from[j], to[j], VEC_HULL_MIN, VEC_HULL_MAX, bmin, bmax,
+                                   grow + 0.125) >= 0) {
+                Race_BodyTouch(e, to[j]);
+                break;
+            }
+        }
     }
 }
 
@@ -1861,6 +1886,8 @@ static float Race_ShowStart() {
     if (race_body_acted) {
         WS_Restore();
         team1score = team2score = team3score = team4score = 0;
+        button_update = TRUE;   // the restore bypasses their status updates
+        flag_update = time;
         race_body_acted = FALSE;
     }
     Race_GhostFlag(c);

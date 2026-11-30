@@ -328,6 +328,19 @@ float WS_Restore() {
             }
         }
     }
+    // A switchable light's state is its spawnflags, restored with it; the
+    // style it set is the engine's.  Set again in edict order, as at spawn,
+    // when any was restored, so lights sharing a style end as they began.
+    float lit = FALSE, i;
+    for (i = 0; i < ws_n; i++)
+        if (ws_restored[i] && ws_member[i].use == light_use)
+            lit = TRUE;
+    for (i = 0; lit && i < ws_n; i++) {
+        entity l = ws_member[i];
+        if (l.use == light_use && l.style >= 32)
+            lightstyle(l.style, (l.spawnflags & 1) ? "a" : "m");
+    }
+
     ws_last_reset_time = time;
     ws_reset_ok = ok;
     ws_reset_count++;

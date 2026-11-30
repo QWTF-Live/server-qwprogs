@@ -1274,7 +1274,7 @@ void Race_NestWrite(entity p, string a_key) {
             continue;
         race_nest_done[c] = FALSE;
         int t_us = race_nest_us[c];
-        float ranked = rc_ranked[c] && ws_reset_ok && (p.predict_flags & PF_PMOVE) && p.tfl_id != "";
+        float ranked = rc_ranked[c] && ws_reset_ok && p.tfl_id != "";
         int pb = RG_MirroredPB(p.tfl_id, rc_slug[c], rc_rev[c], p.playerclass);
         float qualifies = (pb < 0 || t_us < pb);
         string key = RT_Nested(p, a_key, rc_slug[c], rc_rev[c], t_us,
@@ -1693,7 +1693,7 @@ static void Race_DoFinish() {
         return;
     float c = race_course;
     int t_us = race_finish_us;
-    float ranked = rc_ranked[c] && ws_reset_ok && (p.predict_flags & PF_PMOVE) && p.tfl_id != "";
+    float ranked = rc_ranked[c] && ws_reset_ok && p.tfl_id != "";
     string why = !rc_ranked[c] ? "course" : (!ws_reset_ok ? "reset" : "");
     int pb = RG_MirroredPB(p.tfl_id, rc_slug[c], rc_rev[c], p.playerclass);
     float qualifies = (pb < 0 || t_us < pb);
@@ -1724,8 +1724,6 @@ static void Race_DoFinish() {
         cwhy = "unranked course";
     } else if (!ws_reset_ok) {
         cwhy = "world reset failed";
-    } else if (!(p.predict_flags & PF_PMOVE)) {
-        cwhy = "no movement prediction";
     } else {
         cwhy = "not logged in";
     }
@@ -2186,10 +2184,6 @@ float Race_ClientCommand(string cmd, string a1) {
                     Race_Occupied(self);
                 else
                     TeamFortress_TeamSet(1);
-                return TRUE;
-            }
-            if (!(self.predict_flags & PF_PMOVE)) {
-                sprint(self, PRINT_HIGH, "Racing needs movement prediction: set pmove 1.\n");
                 return TRUE;
             }
             Race_PendReset();

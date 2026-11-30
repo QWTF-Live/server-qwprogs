@@ -1009,7 +1009,9 @@ float RG_Start(string slug, float rev, float cls, float gen, entity racer) {
     return gold != world;
 }
 
-// The idle showcase (8.9): the course's best run alone, in the gold slot.
+// The idle showcase (8.9): the course's best run in the gold slot, which the
+// camera follows, with the rest of its class's podium and each viewer's PB
+// for whoever has them on.
 float RG_StartShow(string slug, float rev, float cls, float gen) {
     RG_Begin(slug, rev, cls, gen, TRUE);
     if (!RG_FindRow(slug, rev, cls))
@@ -1019,7 +1021,25 @@ float RG_StartShow(string slug, float rev, float cls, float gen) {
         return FALSE;
     rgs_ghost = g;
     RGS_Push(g.rg_r);  // the t = 0 pose RG_Open applied
+    for (float rank = 2; rank <= 3; rank++) {
+        float row = RG_BoardRow(rank);
+        if (row >= 0)
+            RG_Open(rank - 1, rb_stem[row], rb_name[row], rb_tfl[row], rb_us[row], cls, gen, world);
+    }
+    RG_LoadPBs(slug, rev, cls, world);
+    for (entity v = nextent(world); v; v = nextent(v))
+        if (RG_IsViewer(v) && RG_RunsCSQC(v))
+            RG_OpenPersonal(v, FALSE);
     return TRUE;
+}
+
+// The longest run among the ghosts playing, in us: the showcase holds its
+// end until the last of them is in.
+int RG_SlowestUs() {
+    int us = 0;
+    for (float i = 0; i < rg_nghost; i++)
+        us = max(us, rg_ghost[i].rg_gus);
+    return us;
 }
 
 // Read one ghost up to the clock: at most `budget` samples, so none in the
@@ -1058,7 +1078,7 @@ static void RG_WantPersonal(entity v) {
         v.rg_open_wait = FALSE;
         rg_nwait--;
     }
-    if (!(v.race_see & (1 << RACE_SLOT_PB)) || !rg_nghost || rg_show || RG_Personal(v))
+    if (!(v.race_see & (1 << RACE_SLOT_PB)) || !rg_nghost || RG_Personal(v))
         return;
     if (time < v.rg_open_next) {
         v.rg_open_wait = TRUE;

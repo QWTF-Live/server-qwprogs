@@ -1935,7 +1935,8 @@ static void Race_ShowFrame() {
         }
     }
     float ms = (time - race_show_t0) * 1000;
-    if (!race_show_end_at && ms * 1000 >= rg_time_us)
+    float gold_in = (ms * 1000 >= rg_time_us);
+    if (!race_show_end_at && ms * 1000 >= RG_SlowestUs())
         race_show_end_at = time + RACE_END_S;
     if (race_show_end_at && time >= race_show_end_at) {
         race_show = race_show_end_at = 0;
@@ -1945,11 +1946,11 @@ static void Race_ShowFrame() {
     RG_Frame(max(0, ms) + RG_LEAD_MS);
     float jumped;
     race_show_has_at = RG_ShowAt(-1, max(0, ms), race_show_at, jumped);
-    if (ms >= 0 && !race_show_end_at)
+    if (ms >= 0 && !gold_in)
         Race_BodyFrame(ms);
     race_stat_show = 1;
     race_stat_delta = RACE_DELTA_NONE;
-    if (race_show_end_at) {
+    if (gold_in) {
         race_stat_state = RACE_DONE;
         race_stat_ms = rg_time_us / 1000;
     } else if (ms < 0) {

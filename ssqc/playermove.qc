@@ -301,6 +301,7 @@ void DoorNet_ConsumeRetirements();
 void DoorNet_RecordCollisions();
 void Race_CommandMoveStart();
 void Race_CommandEnd();
+void Race_SpectatorFollow();
 void SV_RunClientCommand() {
     // After PreThink: even a brush removed there is absent from this move.
     DoorNet_ConsumeRetirements();
@@ -308,6 +309,7 @@ void SV_RunClientCommand() {
     float raw_pitch = self.v_angle_x;
     Race_CommandMoveStart();
     PMQC_MoveCommand();
+    Race_SpectatorFollow();
     float clamped = self.v_angle_x;
     if (!self.is_spectator && self.classname == "player")
         PlayerPostThinkCommand();

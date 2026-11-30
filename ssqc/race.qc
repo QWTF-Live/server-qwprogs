@@ -1902,6 +1902,21 @@ static float Race_ShowStart() {
     return TRUE;
 }
 
+// Where the showcase ghost is drawn, for the spectators following it.
+static vector race_show_at;
+static float race_show_has_at;
+.float race_follow;     // a spectator whose view follows the showcase (cmd racefollow)
+
+// Each command of a spectator following the showcase: their real position is
+// the ghost's, so the server sends what is around it, sounds included, not
+// what is around wherever they were.
+void Race_SpectatorFollow() {
+    if (race_mode && race_show && race_show_has_at && self.race_follow && self.is_spectator) {
+        setorigin(self, race_show_at);
+        self.velocity = '0 0 0';
+    }
+}
+
 // The showcase runs the ghost on its own clock from the pre-roll, holds the
 // end pose for RACE_END_S, then starts again (picking up a new record).
 static void Race_ShowFrame() {
@@ -1922,6 +1937,8 @@ static void Race_ShowFrame() {
         return;     // the next pass starts next frame
     }
     RG_Frame(max(0, ms) + RG_LEAD_MS);
+    float jumped;
+    race_show_has_at = RG_ShowAt(-1, max(0, ms), race_show_at, jumped);
     if (ms >= 0 && !race_show_end_at)
         Race_BodyFrame(ms);
     race_stat_show = 1;
@@ -1954,17 +1971,6 @@ float Race_HoldsLevelChange() {
     return TRUE;
 }
 
-// The showcase is drawn from its ghost, but a spectator is sent what their
-// own position sees: the flags, buttons and doors where the ghost goes were
-// missing.  The map's entities are sent everywhere instead; before the
-// snapshot, so every restore keeps it.
-static void Race_SendWorld() {
-    float clients = cvar("maxclients");
-    for (entity e = nextent(world); e; e = nextent(e))
-        if (num_for_edict(e) > clients && !e.pvsflags)
-            e.pvsflags = PVSF_IGNOREPVS;
-}
-
 void Race_Frame() {
     if (!race_mode)
         return;
@@ -1977,10 +1983,8 @@ void Race_Frame() {
     // After DoorNet has given the doors their companions: the snapshot then
     // holds each door's dn_net, dn_serial and customizer, and every restore
     // puts them back, instead of wiping them and losing door prediction.
-    if (!ws_ready && time >= RACE_SNAP_SETTLE_S && dn_ready) {
-        Race_SendWorld();
+    if (!ws_ready && time >= RACE_SNAP_SETTLE_S && dn_ready)
         WS_Snapshot();
-    }
 
     entity p = race_racer;
     if (p && (!(p.flags & FL_CLIENT) || p.has_disconnected)) {
@@ -2183,6 +2187,9 @@ float Race_ClientCommand(string cmd, string a1) {
             }
             Race_PendReset();
             Race_CardOff();
+            return TRUE;
+        case "racefollow":
+            self.race_follow = (self.is_spectator && stof(a1) != 0);
             return TRUE;
         case "unrace":
             if (self == race_racer)

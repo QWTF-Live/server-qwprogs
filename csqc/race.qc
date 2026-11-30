@@ -1295,8 +1295,17 @@ void Race_ShowEyesPrepare() {
 }
 
 void Race_ShowView() {
+    static float follow_sent;
     float mode = CVARF(fo_race_follow);
-    if (!mode || !Race_Showcase() || !game_state.is_spectator || player_localentnum != player_localnum + 1)
+    float follow = (mode && Race_Showcase() && game_state.is_spectator &&
+                    player_localentnum == player_localnum + 1);
+    // The server moves a follower with the ghost, so what is around the
+    // ghost (doors, flags, their sounds) is sent.
+    if (follow != follow_sent) {
+        follow_sent = follow;
+        localcmd(sprintf("cmd racefollow %d\n", follow));
+    }
+    if (!follow)
         return;
     entity g = Race_GoldGhost();
     if (g)

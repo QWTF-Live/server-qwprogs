@@ -420,6 +420,11 @@ float (string raw, string arg1, string arg2, string arg3) ParseCmds = {
             SpawnDebug_Send(self);
             return TRUE;
         case "join":
+            // From spectator you join a team, not the game: show the teams.
+            if (self.classname == "observer" && Spec_Supported(self)) {
+                UpdateClientMenu_Team(self);
+                return TRUE;
+            }
             return FALSE;
         case "observe":
             return FALSE;
@@ -454,13 +459,15 @@ float (string raw, string arg1, string arg2, string arg3) ParseCmds = {
             break;
         case "changeteam":
             processedCmd = TRUE;
-           if (self.classname == "observer") {
-#if 0
-                sprint(self, PRINT_HIGH, "You can't join a team while spectating! Join the game first.\n");
-                break;
-#else
+            if (self.classname == "observer") {
+                // No team named: the menu, not a teamless player.
+                if (!arg2) {
+                    UpdateClientMenu_Team(self);
+                    break;
+                }
                 clientcommand(self, "join");
-#endif
+                if (self.classname != "player")
+                    break;  // refused; the engine said why
             }
             if(teamplay == 0) {
                 sprint(self, PRINT_HIGH, "You can't join a team when teamplay is disabled!\n");
@@ -538,7 +545,7 @@ float (string raw, string arg1, string arg2, string arg3) ParseCmds = {
         case "changeclass":
             processedCmd = TRUE;
             if(self.classname == "observer") {
-                sprint(self, PRINT_HIGH, "You can't pick a class while spectating! Join the game first.\n");
+                sprint(self, PRINT_HIGH, "You can't pick a class while spectating! Choose a team first.\n");
                 break;
             }
             if (arg2) {

@@ -15,6 +15,76 @@ void () SpectatorThink;
 void FO_RefreshUserSettings(entity p);
 void Race_SpectatorConnect();
 
+// In a pug or a duel you are on a team or you are a spectator; pub keeps the
+// legacy teamless player.  Connecting without a team
+// spectates, and choosing a team from spectator joins and sets it in one step
+// (changeteam); a bare `join` opens the team menu rather than making a player
+// with no team.  A team refused after the join puts them back.
+//
+// Not where the engine could not bring you back: `join` refuses on a server
+// with a player password and `observe` on one with a spectator password, and a
+// client without Z_EXT_JOIN_OBSERVE (qwbot) can do neither.  Those keep the
+// teamless player.  Race mode keeps its own queue of waiting players.
+//
+// Needs the engine fork's 4b903cd5d: it reports *z_ext, which the connect
+// strips from userinfo, and lets the mod's own join/observe skip the 2 s lock
+// between them.  An engine without it reads *z_ext empty, so this stays off.
+#define Z_EXT_JOIN_OBSERVE  32
+
+float Spec_Supported(entity p) {
+    if (!(PugGame() || duelmode))
+        return FALSE;   // pub keeps its teamless players
+    if (!(infokeyf(p, "*z_ext") & Z_EXT_JOIN_OBSERVE))
+        return FALSE;
+    if (infokeyf(world, "needpass") & 3)
+        return FALSE;
+    return !race_mode;
+}
+
+// maxspectators bounds the move as well as a spectator connecting.  Past it
+// the engine would tell each of the rest "all spectator slots full": they stay
+// teamless instead.
+static float Spec_HasRoom() {
+    float n = 0;
+    for (entity e = find(world, classname, "observer"); e; e = find(e, classname, "observer"))
+        n++;
+    return n < cvar("maxspectators");
+}
+
+// From a timer rather than from PutClientInServer: observe despawns the player
+// and runs SpectatorConnect on the same edict before it returns.
+static void Spec_ObserveThink() {
+    entity t = self;    // the observe leaves self on the player
+    entity p = t.owner;
+
+    if (p.classname == "player" && !p.team_no && p.netname != "" &&
+        !intermission_running && Spec_HasRoom()) {
+        p.spec_auto = TRUE;
+        clientcommand(p, "observe");
+        p.spec_auto = FALSE;
+    }
+    self = t;
+    remove(t);
+}
+
+// The end of PutClientInServer.  Only the spawn that follows ClientConnect:
+// that covers connecting, every map change and a join, while a respawn keeps
+// whatever its player is.  The roster's auto-team has already run by then,
+// and a join's team is set before the timer fires.
+void Spec_AfterSpawn() {
+    if (!self.spec_on_spawn)
+        return;
+    self.spec_on_spawn = FALSE;
+    if (self.team_no || !Spec_Supported(self))
+        return;
+
+    entity t = spawn();
+    t.classname = "spec_timer";
+    t.owner = self;
+    t.think = Spec_ObserveThink;
+    t.nextthink = time + 0.05;
+}
+
 void () SpectatorConnect = {
     SetDimensions(TRUE);
 

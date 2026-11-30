@@ -917,6 +917,12 @@ var float PC_ENGINEER_GRENADE_TYPE_2_RANGE = 240;
 
 .float is_spectator;
 
+// Connecting without a team spectates; see ssqc/spect.qc.
+.float spec_on_spawn;       // ClientConnect ran: the spawn after it decides
+.float spec_auto;           // the despawn under way is our own observe
+float Spec_Supported(entity p);
+void Spec_AfterSpawn();
+
 string game_token;
 .float oldbuttons;
 .float connect_time;

@@ -2394,6 +2394,7 @@ void () PutClientInServer = {
         CF_Medic_AuraToggle();
 
     UpdateReadyStatus();
+    Spec_AfterSpawn();
 };
 
 //void () info_player_start = {
@@ -3701,6 +3702,7 @@ void () ClientConnect = {
     self.connect_time = time;
     self.motd = 0;
     self.is_spectator = 0;
+    self.spec_on_spawn = TRUE;  // no team by the spawn after this: spectate
     // The userinfo a player connects with never reaches UserInfo_Changed, and
     // a map change wipes the fields: read the cached settings here.
     FO_RefreshUserSettings(self);
@@ -3799,9 +3801,12 @@ void () ClientDisconnect = {
     LogEventChangeClass(self, self.playerclass, 0, timeplayed, CC_DISCONNECT);
     self.classtime = gametime;
 
-    bprint(PRINT_HIGH, self.netname, " left the game with ", st,
-            " frags\n");
-    FO_Sound(self, CHAN_BODY, "player/tornoff2.wav", 1, ATTN_NONE);
+    // Our own observe of someone who never had a team: they are not leaving.
+    if (!self.spec_auto) {
+        bprint(PRINT_HIGH, self.netname, " left the game with ", st,
+                " frags\n");
+        FO_Sound(self, CHAN_BODY, "player/tornoff2.wav", 1, ATTN_NONE);
+    }
     self.has_disconnected = 1;
     RemovePlayerOwnedEnts();
 

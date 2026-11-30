@@ -96,7 +96,8 @@ var fo_menu FO_MENU_GAME = {
 };
 var fo_menu FO_MENU_GAME_SPECTATOR = {
     [0,0], [300,200], qwtf_live, FO_MENU_FLAG_USE_MOUSE | FO_MENU_FLAG_CENTER | FO_MENU_FLAG_SHOW_SHORTCUTS | FO_MENU_FLAG_ALLOW_INTERMISSION, {
-        {"1","Join Game", "","",FO_MENU_STATE_NORMAL,{localcmd("join\n"); Menu_Cancel(); },MENU_BUTTON},
+        // Straight to a team: changeteam joins and sets it in one step.
+        {"1","Select Team", "","Join a team",FO_MENU_STATE_NORMAL,{TF_Menu_Team(TRUE); },MENU_BUTTON},
         MenuSpacer,
         {"3","Server Admin", "","",FO_MENU_STATE_DISABLED,{TF_Menu_Admin_Main(TRUE);},MENU_BUTTON},
         {"4","Map Menu", "","",FO_MENU_STATE_NORMAL,{showVoteMenu(TRUE);},MENU_BUTTON},
@@ -1196,7 +1197,9 @@ void TF_Menu_Team(float force) = {
     if(fo_hud_menu_active && force != 1) {
         return;
     }
-    if(team_no) {
+    // A spectator's stats are whoever they follow: no team of their own.
+    float own_team = IsSpectator() ? 0 : team_no;
+    if(own_team) {
         if(number_of_teams < 2) {
             return;
         }
@@ -1207,7 +1210,7 @@ void TF_Menu_Team(float force) = {
     for(float i = 0; i < 4; i++) {
         if(i < number_of_teams) {
             //FO_MENU_TEAM.options[i].value = ftos(readbyte());
-            if((i + 1) != team_no) {
+            if((i + 1) != own_team) {
                 FO_MENU_TEAM.options[i].state = FO_MENU_STATE_NORMAL;
             } else {
                 FO_MENU_TEAM.options[i].state = FO_MENU_STATE_DISABLED;

@@ -101,12 +101,14 @@ DEFCVAR_STRING(r_bluelight_colour, "");
 #define WEB_NONE 0
 #define WEB_DEMO 1
 #define WEB_LIVE 2
+#define WEB_RACE 3
 
 DEFCVAR_FLOAT(qwtf_web, 0);
 
 inline float web_any()  { return CVARF(qwtf_web) != WEB_NONE; }
 inline float web_demo() { return CVARF(qwtf_web) == WEB_DEMO; }
 inline float web_live() { return CVARF(qwtf_web) == WEB_LIVE; }
+inline float web_race() { return CVARF(qwtf_web) == WEB_RACE; }
 
 DEFCVAR_FLOAT(tf_dispcam, 1);
 

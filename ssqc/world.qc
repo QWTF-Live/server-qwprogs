@@ -588,8 +588,10 @@ void NotifyPauseUnpause(float is_pause) {
     }
 }
 
+void Race_PausedTic();
 void SV_PausedTic(float duration) {
     local entity p;
+    Race_PausedTic();
     if (unpause_requested && (unpause_countdown == 0)) {
         unpause_countdown = duration + 5;
         unpause_lastcountnumber = 5;

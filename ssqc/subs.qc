@@ -38,8 +38,12 @@ void MSG_SoundOne(entity targ, string samp, float chan, float vol) {
     multicast('0 0 0', MULTICAST_ONE_R);
 }
 
+float race_view_quiet;
 void FO_Sound(entity e, float chan, string samp, float vol, float atten)
 {
+    // a race view seek replays the runs' touches up to it
+    if (race_view_quiet)
+        return;
     // world is read-only once the map runs: the duel announcer (spawn
     // guard, FIGHT, round countdown) plays from it, and the flash trick
     // below logged an assignment error with a stack trace every time

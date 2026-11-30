@@ -1283,8 +1283,22 @@ void Race_GhostCamera(entity g, float mode, float dt) {
 
 float race_follow_free;     // a showcase watcher broke off the ghost to fly free
 
+// The web viewer on its own server (raceview.qc) picks the run and the camera
+// from the page; everyone else follows gold as fo_race_follow says.
+float race_web_follow, race_web_cam, race_web_cam_set;
+entity RaceView_RunGhost(float i);
+
+static float Race_FollowMode() {
+    return race_web_cam_set ? race_web_cam : CVARF(fo_race_follow);
+}
+
+static entity Race_FollowGhost() {
+    entity g = web_race() ? RaceView_RunGhost(race_web_follow) : world;
+    return g ? g : Race_GoldGhost();
+}
+
 static float Race_ShowWatching() {
-    return CVARF(fo_race_follow) && Race_Showcase() && game_state.is_spectator &&
+    return Race_FollowMode() && Race_Showcase() && game_state.is_spectator &&
            player_localentnum == player_localnum + 1;
 }
 
@@ -1310,10 +1324,10 @@ void Race_FollowInput(float menu) {
 // skipped by its own predraw, which runs inside addentities.
 void Race_ShowEyesPrepare() {
     race_show_eyes = FALSE;
-    if (CVARF(fo_race_follow) != 2 || race_follow_free || !Race_Showcase() || !game_state.is_spectator ||
+    if (Race_FollowMode() != 2 || race_follow_free || !Race_Showcase() || !game_state.is_spectator ||
         player_localentnum != player_localnum + 1)
         return;
-    entity g = Race_GoldGhost();
+    entity g = Race_FollowGhost();
     if (g) {
         race_show_eyes = TRUE;
         race_eyes_ent = g;
@@ -1322,7 +1336,7 @@ void Race_ShowEyesPrepare() {
 
 void Race_ShowView() {
     static float follow_sent;
-    float mode = CVARF(fo_race_follow);
+    float mode = Race_FollowMode();
     float follow = (Race_ShowWatching() && !race_follow_free);
     // The server moves a follower with the ghost, so what is around the
     // ghost (doors, flags, their sounds) is sent.
@@ -1332,7 +1346,7 @@ void Race_ShowView() {
     }
     if (!follow)
         return;
-    entity g = Race_GoldGhost();
+    entity g = Race_FollowGhost();
     if (g)
         Race_GhostCamera(g, mode, frametime);
 }

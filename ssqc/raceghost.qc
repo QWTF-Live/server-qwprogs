@@ -719,75 +719,103 @@ static float RG_ReadNext(entity g) {
     return FALSE;
 }
 
-// The showcase's gold path: the samples read so far this pass, for its body
-// (race.qc), which has to be where the ghost is drawn, RG_LEAD_MS behind the
-// read.  A ring: the lead is far shorter than it.
+// The showcase's paths: the samples read so far this pass, for its bodies
+// (race.qc), which have to be where the ghosts are drawn, RG_LEAD_MS behind
+// the read.  The showcase has one, its gold; the race view one per run it
+// lists.  Each a ring: the lead is far shorter than it.
 const float RGS_N = 256;
-static float rgs_t[RGS_N], rgs_fl[RGS_N], rgs_yaw[RGS_N];
-static vector rgs_o[RGS_N];
-static float rgs_n;
-static entity rgs_ghost;        // the showcase's ghost, whose path this is
+const float RGS_PATHS = 4;      // qwtf-logs Race::View::MAX_RUNS
+static float rgs_t[RGS_PATHS * RGS_N], rgs_fl[RGS_PATHS * RGS_N], rgs_yaw[RGS_PATHS * RGS_N];
+static vector rgs_o[RGS_PATHS * RGS_N];
+static float rgs_n[RGS_PATHS];
+static entity rgs_ghost[RGS_PATHS];
+float rgs_npaths;
+.float rg_path;                 // 1 + the path this ghost fills; 0 for none
 
-// Where the showcase ghost is at run time ms, between the samples around it;
+static float RGS_I(float p, float i) { return p * RGS_N + i % RGS_N; }
+
+// Path p's ghost (world when there is none) and its class.
+entity RG_PathGhost(float p) { return (p >= 0 && p < rgs_npaths) ? rgs_ghost[p] : world; }
+
+// Where path p's ghost is at run time ms, between the samples around it;
 // `jumped` when a discontinuity (a teleport) lies after `since`.  FALSE with
 // no sample at or before ms still in the ring.
-float RG_ShowAt(float since, float ms, __out vector o, __out float jumped) {
+float RG_ShowAt(float p, float since, float ms, __out vector o, __out float jumped) {
     jumped = FALSE;
-    if (!rgs_n)
+    float n = rgs_n[p];
+    if (!n)
         return FALSE;
-    float i = rgs_n - 1;
-    float oldest = max(0, rgs_n - RGS_N);
-    while (i > oldest && rgs_t[i % RGS_N] > ms) {
-        if ((rgs_fl[i % RGS_N] & RTL_FL_DISCONT) && rgs_t[i % RGS_N] > since)
+    float i = n - 1;
+    float oldest = max(0, n - RGS_N);
+    while (i > oldest && rgs_t[RGS_I(p, i)] > ms) {
+        if ((rgs_fl[RGS_I(p, i)] & RTL_FL_DISCONT) && rgs_t[RGS_I(p, i)] > since)
             jumped = TRUE;
         i--;
     }
-    float a = i % RGS_N;
+    float a = RGS_I(p, i);
     if (rgs_t[a] > ms)
         return FALSE;
     if ((rgs_fl[a] & RTL_FL_DISCONT) && rgs_t[a] > since)
         jumped = TRUE;
     o = rgs_o[a];
-    if (i + 1 < rgs_n) {
-        float b = (i + 1) % RGS_N;
+    if (i + 1 < n) {
+        float b = RGS_I(p, i + 1);
         if (!(rgs_fl[b] & RTL_FL_DISCONT) && rgs_t[b] > rgs_t[a])
             o += (rgs_o[b] - rgs_o[a]) * ((ms - rgs_t[a]) / (rgs_t[b] - rgs_t[a]));
     }
     return TRUE;
 }
 
-// The ring index of the showcase path's first sample after `since`.
-float RG_ShowFirst(float since) {
-    float i = rgs_n, oldest = max(0, rgs_n - RGS_N);
-    while (i > oldest && rgs_t[(i - 1) % RGS_N] > since)
+// The ring index of path p's first sample after `since`.
+float RG_ShowFirst(float p, float since) {
+    float i = rgs_n[p], oldest = max(0, rgs_n[p] - RGS_N);
+    while (i > oldest && rgs_t[RGS_I(p, i - 1)] > since)
         i--;
     return i;
 }
 
-// Sample i of the showcase path, if it is in the ring and at or before ms;
-// `disc` when a discontinuity (a teleport) leads into it.
-float RG_ShowSample(float i, float ms, __out vector o, __out float disc) {
-    if (i >= rgs_n || i < rgs_n - RGS_N || rgs_t[i % RGS_N] > ms)
+// Sample i of path p, if it is in the ring and at or before ms; `disc` when a
+// discontinuity (a teleport) leads into it.
+float RG_ShowSample(float p, float i, float ms, __out vector o, __out float disc) {
+    if (i >= rgs_n[p] || i < rgs_n[p] - RGS_N || rgs_t[RGS_I(p, i)] > ms)
         return FALSE;
-    o = rgs_o[i % RGS_N];
-    disc = rgs_fl[i % RGS_N] & RTL_FL_DISCONT;
+    o = rgs_o[RGS_I(p, i)];
+    disc = rgs_fl[RGS_I(p, i)] & RTL_FL_DISCONT;
     return TRUE;
 }
 
-// Sample i of the showcase path's yaw in degrees; 0 when it has left the ring.
-float RG_ShowYaw(float i) {
-    if (i < 0 || i >= rgs_n || i < rgs_n - RGS_N)
+// Sample i of path p's run time (ms); 0 when it has left the ring.
+float RG_ShowTime(float p, float i) {
+    if (i < 0 || i >= rgs_n[p] || i < rgs_n[p] - RGS_N)
         return 0;
-    return rgs_yaw[i % RGS_N];
+    return rgs_t[RGS_I(p, i)];
 }
 
-static void RGS_Push(RG_Reader *r) {
-    float k = rgs_n % RGS_N;
+// Sample i of path p's yaw in degrees; 0 when it has left the ring.
+float RG_ShowYaw(float p, float i) {
+    if (i < 0 || i >= rgs_n[p] || i < rgs_n[p] - RGS_N)
+        return 0;
+    return rgs_yaw[RGS_I(p, i)];
+}
+
+static void RGS_Push(float p, RG_Reader *r) {
+    float k = RGS_I(p, rgs_n[p]);
     rgs_t[k] = r->t;
     rgs_fl[k] = r->fl;
     rgs_yaw[k] = r->yaw * (360 / 65536);
     rgs_o[k] = [r->x, r->y, r->z] * (1 / 8);
-    rgs_n++;
+    rgs_n[p]++;
+}
+
+// Ghost g fills the next path, from its t = 0 pose (RG_Open applied it).
+static void RGS_Add(entity g) {
+    if (rgs_npaths >= RGS_PATHS)
+        return;
+    float p = rgs_npaths++;
+    rgs_ghost[p] = g;
+    rgs_n[p] = 0;
+    g.rg_path = p + 1;
+    RGS_Push(p, g.rg_r);
 }
 
 static void RG_Apply(entity g) {
@@ -796,8 +824,8 @@ static void RG_Apply(entity g) {
     r->t = s->t; r->x = s->x; r->y = s->y; r->z = s->z;
     r->p = s->p; r->yaw = s->yaw; r->fl = s->fl;
     r->have_next = FALSE;
-    if (g == rgs_ghost)
-        RGS_Push(r);
+    if (g.rg_path)
+        RGS_Push(g.rg_path - 1, r);
     float k = r->seq % RG_NSEND;
     r->seq++;
     r->st[k] = r->t; r->sx[k] = r->x; r->sy[k] = r->y; r->sz[k] = r->z;
@@ -925,8 +953,7 @@ static entity RG_Open(float slot, string stem, string name, string tfl, int time
 
 void RG_Stop() {
     RGP_Free();
-    rgs_n = 0;
-    rgs_ghost = world;
+    rgs_npaths = 0;
     while (rg_nghost > 0) {
         entity g = rg_ghost[rg_nghost - 1];
         RG_Unlist(rg_nghost - 1);
@@ -1037,8 +1064,7 @@ float RG_StartShow(string slug, float rev, float cls, float gen) {
     entity g = RG_Open(RACE_SLOT_GOLD, rg_stem, rg_name, rb_tfl[RG_BoardRow(1)], rg_time_us, cls, gen, world);
     if (!g)
         return FALSE;
-    rgs_ghost = g;
-    RGS_Push(g.rg_r);  // the t = 0 pose RG_Open applied
+    RGS_Add(g);
     for (float rank = 2; rank <= 3; rank++) {
         float row = RG_BoardRow(rank);
         if (row >= 0)
@@ -1053,8 +1079,9 @@ float RG_StartShow(string slug, float rev, float cls, float gen) {
 
 // The race view's showcase: every run raceview/list.txt lists,
 //   run <stem> <slot> <class> <time_us> <name, %-encoded> ...
-// (RACE VIEW CONTRACT v1), the first -- the fastest -- as the path the body
-// follows.  Its class, or 0 when none would open.
+// (RACE VIEW CONTRACT v1), each a path in list order, so the page's run
+// index is the path's.  The first is the fastest.  Its class, or 0 when none
+// would open.
 float RG_StartView(float gen) {
     RG_Begin("", 0, 0, gen, TRUE);
     RG_SetGold(-1, 0);
@@ -1069,9 +1096,10 @@ float RG_StartView(float gen) {
         float cls = stof(argv(3));
         int us = stoi(argv(4));
         entity g = RG_Open(stof(argv(2)), stem, name, "", us, cls, gen, world);
-        if (g && !rgs_ghost) {
-            rgs_ghost = g;
-            RGS_Push(g.rg_r);  // the t = 0 pose RG_Open applied
+        if (!g)
+            continue;
+        RGS_Add(g);
+        if (rgs_npaths == 1) {
             rg_stem = strzone(stem);
             rg_name = strzone(name);
             rg_time_us = us;
@@ -1079,7 +1107,7 @@ float RG_StartView(float gen) {
         }
     }
     fclose(fh);
-    return rgs_ghost ? rg_class : 0;
+    return rgs_npaths ? rg_class : 0;
 }
 
 // The longest run among the ghosts playing, in us: the showcase holds its
@@ -1143,6 +1171,10 @@ static void RG_WantPersonal(entity v) {
 
 void RG_Frame(float target) {
     rg_target = max(rg_target, target);
+    // The race view reads to the clock whatever it costs the send window:
+    // its bodies need every sample, and its frames can be long (a slow
+    // browser, sv_gamespeed up to 4).  Its one client is sent every frame.
+    float budget = race_view ? 100000 : RG_READ_MAX;
     if (rg_nwait) {
         // Players and spectators are the first maxclients edicts.
         float nc = cvar("maxclients");
@@ -1159,8 +1191,16 @@ void RG_Frame(float target) {
             RG_Close(g);
             continue;
         }
-        RG_Read(g, RG_READ_MAX);
+        RG_Read(g, budget);
     }
+}
+
+// A race view seek: every ghost read up to `target` at once.  What the client
+// misses of it is behind the clock it seeks to.
+void RG_CatchUp(float target) {
+    rg_target = max(rg_target, target);
+    for (float i = 0; i < rg_nghost; i++)
+        RG_Read(rg_ghost[i], 100000);
 }
 
 // A viewer left: their personal ghost goes now, not at the next frame.

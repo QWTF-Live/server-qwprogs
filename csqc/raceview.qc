@@ -290,7 +290,77 @@ static float RaceView_FreeFly() {
     return rv_cam == 0 || !RaceView_Followed();
 }
 
+// Connected, as the web viewer is to its own server (qwtf_web 3, ssqc race
+// view): the server plays the runs, so the clock's commands go to it; the
+// run followed and the camera are this client's, and the server is told the
+// run so it keeps the spectator, and what is sent, with that ghost.
+static float rv_net_listed;
+static float rv_cls[RV_MAX];
+
+static void RaceView_ListRuns() {
+    if (rv_net_listed)
+        return;
+    rv_net_listed = TRUE;
+    filestream fh = fopen("raceview/list.txt", FILE_READ);
+    if (fh < 0)
+        return;
+    string l;
+    rv_n = 0;
+    while ((l = fgets(fh)))
+        if (tokenize(l) >= 6 && argv(0) == "run" && rv_n < RV_MAX) {
+            float r = rv_n++;
+            rv_slot[r] = bound(0, stof(argv(2)), 3);
+            rv_cls[r] = stof(argv(3));
+            rv_us[r] = stoi(argv(4));
+            rv_name[r] = strzone(uri_unescape(argv(5)));
+        }
+    fclose(fh);
+}
+
+// The ghost the server opened for the page's run i (list order), or world.
+entity RaceView_RunGhost(float i) {
+    RaceView_ListRuns();
+    if (i < 0 || i >= rv_n)
+        return world;
+    for (entity e = find(world, classname, "raceghost"); e; e = find(e, classname, "raceghost"))
+        if (e.rcg_n && e.rcg_slot == rv_slot[i] && e.rcg_class == rv_cls[i] && e.rcg_time_us == rv_us[i] &&
+            e.rcg_name == rv_name[i])
+            return e;
+    return world;
+}
+
+static float RaceView_NetCommand(string c) {
+    switch (c) {
+        case "race_view_seek":
+            localcmd(sprintf("cmd raceview seek %d\n", stof(argv(1))));
+            return TRUE;
+        case "race_view_pause":
+            localcmd(sprintf("cmd raceview pause %d\n", stof(argv(1)) != 0));
+            return TRUE;
+        case "race_view_speed":
+            localcmd(sprintf("cmd raceview speed %g\n", stof(argv(1))));
+            return TRUE;
+        case "race_view_restart":
+            localcmd("cmd raceview restart\n");
+            return TRUE;
+        case "race_view_follow":
+            race_web_follow = stof(argv(1));
+            race_follow_free = (race_web_follow < 0 || (race_web_cam_set && !race_web_cam));
+            if (race_web_follow >= 0)
+                localcmd(sprintf("cmd raceview follow %d\n", race_web_follow));
+            return TRUE;
+        case "race_view_cam":
+            race_web_cam = bound(0, stof(argv(1)), 2);
+            race_web_cam_set = TRUE;
+            race_follow_free = (!race_web_cam || race_web_follow < 0);
+            return TRUE;
+    }
+    return FALSE;
+}
+
 float RaceView_Command(string c) {
+    if (!race_view_possible)
+        return web_race() && RaceView_NetCommand(c);
     switch (c) {
         case "race_view_seek":
             RaceView_Seek(stof(argv(1)));

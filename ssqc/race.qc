@@ -1802,14 +1802,15 @@ void() multi_touch;
 const float RACE_BODY_MAX = 128;
 static entity race_body;
 static entity race_body_ent[RACE_BODY_MAX];
-static float race_body_n, race_body_ms, race_body_acted, race_show_cls;
-static vector race_body_at;
+static float race_body_n, race_body_acted;
+static float race_body_ms[RGS_PATHS];    // each path's body: where it was last frame
+static vector race_body_at[RGS_PATHS];
 
 // trigger_secret counts secrets for the whole server; no other
 // trigger_multiple-like touch is left out.
-static void Race_BodyStart(float cls) {
-    race_show_cls = cls;
-    race_body_ms = -1;
+static void Race_BodyStart() {
+    for (float p = 0; p < RGS_PATHS; p++)
+        race_body_ms[p] = -1;
     race_body_n = 0;
     for (entity e = nextent(world); e && race_body_n < RACE_BODY_MAX; e = nextent(e))
         if (e.touch == door_trigger_touch || e.touch == button_touch || e.touch == plat_center_touch
@@ -1817,7 +1818,7 @@ static void Race_BodyStart(float cls) {
             race_body_ent[race_body_n++] = e;
 }
 
-static void Race_BodyTouch(entity e, vector o, float yaw) {
+static void Race_BodyTouch(entity e, vector o, float yaw, float cls) {
     entity b = race_body;
     if (!b) {
         b = race_body = spawn();
@@ -1825,7 +1826,7 @@ static void Race_BodyTouch(entity e, vector o, float yaw) {
     }
     b.classname = "player";
     b.health = 100;
-    b.playerclass = race_show_cls;
+    b.playerclass = cls;
     b.team_no = 1;
     b.deadflag = DEAD_NO;
     b.angles = b.v_angle = [0, yaw, 0];
@@ -1842,38 +1843,84 @@ static void Race_BodyTouch(entity e, vector o, float yaw) {
     race_body_acted = TRUE;
 }
 
+// A race view seek records the bodies' touches instead of making them
+// (Race_ViewReplay): each contact, a run's touches of one entity no more than
+// a gap apart, and a long one again each span -- a door trigger's own
+// debounce, which keeps its door open.
+const float RACE_REC_MAX = 512;
+const float RACE_REC_GAP_MS = 500;      // two seek steps
+const float RACE_REC_SPAN_MS = 1000;
+static float race_body_rec, race_rec_n;
+static float race_rec_ent[RACE_REC_MAX], race_rec_ms[RACE_REC_MAX], race_rec_last[RACE_REC_MAX];
+static float race_rec_path[RACE_REC_MAX], race_rec_yaw[RACE_REC_MAX];
+static vector race_rec_at[RACE_REC_MAX];
+static float race_rec_open[RACE_BODY_MAX * RGS_PATHS];   // 1 + each entity's contact on each path
+
+static void Race_Record(float i, float p, float ms, vector at, float yaw) {
+    float r = race_rec_open[i * RGS_PATHS + p] - 1;
+    if (r >= 0 && ms - race_rec_last[r] <= RACE_REC_GAP_MS && ms - race_rec_ms[r] < RACE_REC_SPAN_MS) {
+        race_rec_last[r] = ms;
+        return;
+    }
+    if (race_rec_n >= RACE_REC_MAX)
+        return;
+    r = race_rec_n++;
+    race_rec_ent[r] = i;
+    race_rec_ms[r] = race_rec_last[r] = ms;
+    race_rec_path[r] = p;
+    race_rec_at[r] = at;
+    race_rec_yaw[r] = yaw;
+    race_rec_open[i * RGS_PATHS + p] = r + 1;
+}
+
 // The path since the last frame, through each sample between: a chord across
 // frames cuts the corner where the run bounced off a button.  Samples are
 // stored to 1/8 unit, so a solid is met an eighth further out than the move.
-// Each segment carries the run's yaw at its end.
+// Each segment carries the run's yaw and time at its end.  Once its run is
+// over the body holds its end and opens nothing more.
 const float RACE_BODY_SEGS = 32;
-static void Race_BodyFrame(float ms) {
+static void Race_BodyPath(float p, float ms) {
+    entity g = RG_PathGhost(p);
+    if (!g || ms * 1000 >= g.rg_gus)
+        return;
     vector o;
     float jumped;
-    if (!RG_ShowAt(race_body_ms, ms, o, jumped))
+    if (!RG_ShowAt(p, race_body_ms[p], ms, o, jumped))
         return;
     vector from[RACE_BODY_SEGS], to[RACE_BODY_SEGS];
-    float yaw[RACE_BODY_SEGS];
+    float yaw[RACE_BODY_SEGS], at_ms[RACE_BODY_SEGS];
     float n = 0;
-    if (race_body_ms >= 0) {
-        vector at = race_body_at, p;
+    if (race_body_ms[p] >= 0) {
+        vector at = race_body_at[p], q;
         float disc;
-        for (float k = RG_ShowFirst(race_body_ms); RG_ShowSample(k, ms, p, disc); k++) {
+        for (float k = RG_ShowFirst(p, race_body_ms[p]); RG_ShowSample(p, k, ms, q, disc); k++) {
             if (!disc && n < RACE_BODY_SEGS - 1) {
                 from[n] = at;
-                yaw[n] = RG_ShowYaw(k);
-                to[n++] = p;
+                yaw[n] = RG_ShowYaw(p, k);
+                at_ms[n] = RG_ShowTime(p, k);
+                to[n++] = q;
             }
-            at = p;
+            at = q;
         }
         from[n] = at;
     } else {
         from[n] = o;
     }
-    yaw[n] = RG_ShowYaw(RG_ShowFirst(ms) - 1);
+    yaw[n] = RG_ShowYaw(p, RG_ShowFirst(p, ms) - 1);
+    at_ms[n] = ms;
     to[n++] = o;
-    race_body_ms = ms;
-    race_body_at = o;
+    race_body_ms[p] = ms;
+    race_body_at[p] = o;
+    // The box the whole move sweeps, to pass over what it is nowhere near.
+    vector lo = from[0], hi = from[0];
+    float j;
+    for (j = 0; j < n; j++) {
+        vector c = to[j];
+        lo = [min(lo_x, c_x), min(lo_y, c_y), min(lo_z, c_z)];
+        hi = [max(hi_x, c_x), max(hi_y, c_y), max(hi_z, c_z)];
+    }
+    lo += VEC_HULL_MIN;
+    hi += VEC_HULL_MAX;
     for (float i = 0; i < race_body_n; i++) {
         entity e = race_body_ent[i];
         if (wasfreed(e) || e.solid == SOLID_NOT)
@@ -1881,20 +1928,32 @@ static void Race_BodyFrame(float ms) {
         vector bmin, bmax;
         float grow;
         Race_TouchBox(e, bmin, bmax, grow);
-        for (float j = 0; j < n; j++) {
+        grow += 1;
+        if (bmin_x - grow > hi_x || bmin_y - grow > hi_y || bmin_z - grow > hi_z ||
+            bmax_x + grow < lo_x || bmax_y + grow < lo_y || bmax_z + grow < lo_z)
+            continue;
+        for (j = 0; j < n; j++) {
             if (Race_SweepFraction(from[j], to[j], VEC_HULL_MIN, VEC_HULL_MAX, bmin, bmax,
-                                   grow + 0.125) >= 0) {
-                Race_BodyTouch(e, to[j], yaw[j]);
+                                   grow - 1 + 0.125) >= 0) {
+                if (!race_body_rec) {
+                    Race_BodyTouch(e, to[j], yaw[j], g.rg_gclass);
+                    break;
+                }
+                Race_Record(i, p, at_ms[j], to[j], yaw[j]);
                 break;
             }
         }
     }
 }
 
+static void Race_BodyFrame(float ms) {
+    for (float p = 0; p < rgs_npaths; p++)
+        Race_BodyPath(p, ms);
+}
+
 static void Race_ShowStop() {
     if (!race_show)
         return;
-    race_body_ms = -1;
     race_show = race_show_end_at = 0;
     race_stat_show = 0;
     race_stat_state = RACE_NONE;
@@ -1939,17 +1998,22 @@ static float Race_ShowStart() {
             return FALSE;
     }
     race_show = TRUE;
-    Race_BodyStart(best);
+    Race_BodyStart();
     race_show_t0 = time + RACE_SHOW_PREROLL_S;
     race_show_end_at = 0;
-    race_log("race: showcase %s %s %s\n", slug, rg_name, Race_FormatUs(rg_time_us));
+    // The race view starts a pass at every seek.
+    static float logged;
+    if (!race_view || !logged)
+        race_log("race: showcase %s %s %s\n", slug, rg_name, Race_FormatUs(rg_time_us));
+    logged = TRUE;
     return TRUE;
 }
 
-// Where the showcase ghost is drawn, for the spectators following it.
-static vector race_show_at;
-static float race_show_has_at;
+// Where each path's ghost is drawn, for the spectators following it.
+static vector race_show_at[RGS_PATHS];
+static float race_show_has_at[RGS_PATHS];
 .float race_follow;     // a spectator whose view follows the showcase (cmd racefollow)
+.float race_view_run;   // and which run of the race view (cmd raceview follow)
 
 // A spectator, or a player waiting with no team (noclip, not solid): the
 // client calls both a spectator and follows the showcase from either.
@@ -1961,15 +2025,274 @@ static float Race_Watcher(entity p) {
 // the ghost's, so the server sends what is around it, sounds included, not
 // what is around wherever they were.
 void Race_SpectatorFollow() {
-    if (race_mode && race_show && race_show_has_at && self.race_follow && Race_Watcher(self)) {
-        setorigin(self, race_show_at);
+    float p = race_view ? self.race_view_run : 0;
+    if (race_mode && race_show && self.race_follow && Race_Watcher(self) && p >= 0 && p < RGS_PATHS &&
+        race_show_has_at[p]) {
+        setorigin(self, race_show_at[p]);
         self.velocity = '0 0 0';
     }
+}
+
+// ---------------------------------------------------------------- race view
+// The web viewer's own server (race_view): the page's controls arrive as
+// `cmd raceview <what> <value>` (csqc/raceview.qc passes them on).  The clock
+// is the run clock, from RACE_VIEW_START_MS to the longest run's end and
+// RACE_VIEW_TAIL_MS, where it holds; it waits at its start until played, as
+// the page expects.  Pause pauses the server, speed is sv_gamespeed, so the
+// world keeps the ghosts' pace.  A seek restores the world and replays the
+// runs' touches up to the new time.
+const float RACE_VIEW_START_MS = -1000;
+const float RACE_VIEW_TAIL_MS = 2000;     // qwtf-logs Race::View::TAIL_MS
+const float RACE_VIEW_STEP_MS = 250;      // a replay step: within RACE_BODY_SEGS samples
+static float race_view_ms, race_view_play, race_view_time;
+static float race_view_seek_to, race_view_seeking;
+
+static float Race_ViewEndMs() {
+    return RG_SlowestUs() / 1000 + RACE_VIEW_TAIL_MS;
+}
+
+// The pushers a replay sets moving -- doors, buttons, plats -- keep their own
+// clock, ltime, which only the engine's physics advances.  Between replayed
+// touches their thinks run when they fall due, `time` put back to then, so a
+// door waits and closes, and a button comes back out, before a later touch:
+// the next run through finds it as that run did.  A pusher already busy when
+// the seek began runs on the world's own clock and is left to it.
+const float RACE_PUSH_MAX = 256;
+const float RACE_PUSH_EVENTS = 4096;
+static entity race_push_ent[RACE_PUSH_MAX];
+static float race_push_n, race_push_ms, race_push_events;
+
+static float Race_PushPending(entity e) {
+    return (e.nextthink > 0 && e.nextthink >= e.ltime && e.think);
+}
+
+static void Race_PushStart(float ms) {
+    race_push_n = 0;
+    race_push_ms = ms;
+    race_push_events = 0;
+    for (entity e = nextent(world); e && race_push_n < RACE_PUSH_MAX; e = nextent(e))
+        if (e.movetype == MOVETYPE_PUSH && !Race_PushPending(e))
+            race_push_ent[race_push_n++] = e;
+}
+
+// Run the replay's pushers to run time `ms`; `now` and `t` map run time to
+// `time` as the replay does.
+static void Race_PushTo(float ms, float now, float t) {
+    float i;
+    for (;;) {
+        entity next = world;
+        float due = 0;
+        for (i = 0; i < race_push_n; i++) {
+            entity e = race_push_ent[i];
+            if (!wasfreed(e) && Race_PushPending(e) && (!next || e.nextthink - e.ltime < due)) {
+                next = e;
+                due = e.nextthink - e.ltime;
+            }
+        }
+        float step = min(ms - race_push_ms, next ? due * 1000 : ms - race_push_ms);
+        if (next && race_push_events >= RACE_PUSH_EVENTS)
+            step = ms - race_push_ms;
+        for (i = 0; i < race_push_n; i++)
+            if (Race_PushPending(race_push_ent[i]))
+                race_push_ent[i].nextthink -= step / 1000;
+        race_push_ms += step;
+        if (!next || race_push_ms >= ms || race_push_events >= RACE_PUSH_EVENTS)
+            return;
+        race_push_events++;
+        entity os = self, oo = other, oa = activator;
+        self = next;
+        other = world;
+        time = now - (t - race_push_ms) / 1000;
+        self.nextthink = 0;
+        self.think();
+        self = os;
+        other = oo;
+        activator = oa;
+        time = now;
+    }
+}
+
+// A move still under way at the seek is put where it has got to.
+void() SUB_CalcMoveDone;
+static void Race_PushPlace() {
+    for (float i = 0; i < race_push_n; i++) {
+        entity e = race_push_ent[i];
+        if (!wasfreed(e) && Race_PushPending(e) && e.think == SUB_CalcMoveDone && e.velocity)
+            setorigin(e, e.finaldest - e.velocity * (e.nextthink - e.ltime));
+    }
+}
+
+// A timer a replayed touch started ends at `time` put back plus its delay,
+// which on a server younger than the seek can be zero or less: no think at
+// all, to the engine.  It is due, so it is made due now.
+.float race_seek_nt;
+static void Race_ReplayTimers(float mark) {
+    for (entity e = nextent(world); e; e = nextent(e)) {
+        if (mark)
+            e.race_seek_nt = e.nextthink;
+        else if (e.movetype != MOVETYPE_PUSH && e.think && e.nextthink != e.race_seek_nt &&
+                 e.nextthink < 0 && e.nextthink != -1)
+            e.nextthink = 0.001;
+    }
+}
+
+// Each contact the runs made before t, touched again in the order they were,
+// at the time they were: `time` is put back that far for the touch, so a
+// timer it starts (a goal's wait, a delayed target) ends when it would have,
+// and the pushers between run as above.  Quietly (race_view_quiet, subs.qc):
+// the sounds are past.
+static void Race_ViewReplay(float t) {
+    float i;
+    for (i = 0; i < race_body_n * RGS_PATHS; i++)
+        race_rec_open[i] = 0;
+    race_rec_n = 0;
+    race_body_rec = TRUE;
+    for (float v = 0; ; v = min(v + RACE_VIEW_STEP_MS, t)) {
+        RG_CatchUp(v);
+        Race_BodyFrame(v);
+        if (v >= t)
+            break;
+    }
+    race_body_rec = FALSE;
+
+    // In time order: insertion, as they were recorded nearly so.
+    float order[RACE_REC_MAX];
+    for (i = 0; i < race_rec_n; i++) {
+        float k = i;
+        for (; k > 0 && race_rec_ms[order[k - 1]] > race_rec_ms[i]; k--)
+            order[k] = order[k - 1];
+        order[k] = i;
+    }
+
+    float now = time;
+    // A debounce that has run out stays out at a `time` put back past it --
+    // below zero, on a server younger than the seek.
+    for (i = 0; i < race_body_n; i++) {
+        entity d = race_body_ent[i];
+        if (d.attack_finished <= now)
+            d.attack_finished = -1000000;
+        if (d.nextthink <= now && d.movetype != MOVETYPE_PUSH)
+            d.nextthink = -1000000;
+    }
+    race_view_quiet = TRUE;
+    Race_ReplayTimers(TRUE);
+    Race_PushStart(race_rec_n ? race_rec_ms[order[0]] : t);
+    for (i = 0; i < race_rec_n; i++) {
+        float r = order[i];
+        entity e = race_body_ent[race_rec_ent[r]];
+        Race_PushTo(race_rec_ms[r], now, t);
+        if (wasfreed(e) || e.solid == SOLID_NOT)
+            continue;
+        time = now - (t - race_rec_ms[r]) / 1000;
+        Race_BodyTouch(e, race_rec_at[r], race_rec_yaw[r], RG_PathGhost(race_rec_path[r]).rg_gclass);
+        time = now;
+    }
+    Race_PushTo(t, now, t);
+    Race_PushPlace();
+    Race_ReplayTimers(FALSE);
+    race_view_quiet = FALSE;
+    time = now;
+}
+
+static float Race_ShowStart();
+static void Race_ViewClock(float ms);
+
+// The world as it was at t: restored, the runs reopened and read to t, their
+// touches replayed.  FALSE when the runs would not open.
+static float Race_ViewSeek(float t) {
+    race_show = FALSE;
+    if (!Race_ShowStart())
+        return FALSE;
+    t = bound(RACE_VIEW_START_MS, t, Race_ViewEndMs());
+    race_view_ms = t;
+    race_view_time = time;
+    if (t > 0)
+        Race_ViewReplay(t);
+    Race_ViewClock(t);
+    return TRUE;
+}
+
+// While paused StartFrame does not run: a seek made then is done here.
+void Race_PausedTic() {
+    if (race_view && race_view_seeking && ws_ready) {
+        race_view_seeking = FALSE;
+        Race_ViewSeek(race_view_seek_to);
+    }
+}
+
+static void Race_ViewCommand(string what, float v) {
+    switch (what) {
+        case "pause":
+            setpause(v);
+            if (!v)
+                race_view_play = TRUE;
+            break;
+        case "seek":
+            race_view_seek_to = v;
+            race_view_seeking = TRUE;
+            break;
+        case "restart":
+            race_view_seek_to = RACE_VIEW_START_MS;
+            race_view_seeking = TRUE;
+            race_view_play = TRUE;
+            setpause(FALSE);
+            break;
+        case "speed":
+            cvar_set("sv_gamespeed", ftos(bound(0.25, v, 4)));
+            break;
+        case "follow":
+            self.race_view_run = v;
+            break;
+    }
+}
+
+// The stats and positions for view clock ms, which the ghosts are drawn at
+// (csqc/race.qc RCG_Time: the run clock while RUNNING).  The view stays
+// RUNNING to its end, so the clients' ghosts keep to this clock.
+static void Race_ViewClock(float ms) {
+    float jumped;
+    RG_Frame(max(0, ms) + RG_LEAD_MS);
+    for (float p = 0; p < RGS_PATHS; p++)
+        race_show_has_at[p] = (p < rgs_npaths) && RG_ShowAt(p, -1, max(0, ms), race_show_at[p], jumped);
+    race_stat_show = 1;
+    race_stat_delta = RACE_DELTA_NONE;
+    race_stat_state = (ms < 0) ? RACE_ARMED : RACE_RUNNING;
+    race_stat_ms = max(0, ms);
+}
+
+static void Race_ViewFrame() {
+    if (race_view_seeking) {
+        race_view_seeking = FALSE;
+        if (!Race_ViewSeek(race_view_seek_to)) {
+            race_show_retry_at = time + RACE_SHOW_RETRY_S;
+            return;
+        }
+        return;
+    }
+    if (!race_show) {
+        if (time < race_show_retry_at || !Race_ShowStart()) {
+            race_show_retry_at = max(race_show_retry_at, time + RACE_SHOW_RETRY_S);
+            return;
+        }
+        race_view_ms = RACE_VIEW_START_MS;
+        race_view_time = time;
+    }
+    // `time`, not frametime, which sv_maxtic caps when frames run long.
+    if (race_view_play)
+        race_view_ms = min(race_view_ms + (time - race_view_time) * 1000, Race_ViewEndMs());
+    race_view_time = time;
+    Race_ViewClock(race_view_ms);
+    if (race_view_ms >= 0)
+        Race_BodyFrame(race_view_ms);
 }
 
 // The showcase runs the ghost on its own clock from the pre-roll, holds the
 // end pose for RACE_END_S, then starts again (picking up a new record).
 static void Race_ShowFrame() {
+    if (race_view) {
+        Race_ViewFrame();
+        return;
+    }
     if (!race_show) {
         if (time < race_show_retry_at)
             return;
@@ -1989,8 +2312,8 @@ static void Race_ShowFrame() {
     }
     RG_Frame(max(0, ms) + RG_LEAD_MS);
     float jumped;
-    race_show_has_at = RG_ShowAt(-1, max(0, ms), race_show_at, jumped);
-    if (ms >= 0 && !gold_in)
+    race_show_has_at[0] = RG_ShowAt(0, -1, max(0, ms), race_show_at[0], jumped);
+    if (ms >= 0)
         Race_BodyFrame(ms);
     race_stat_show = 1;
     race_stat_delta = RACE_DELTA_NONE;
@@ -2237,6 +2560,10 @@ float Race_ClientCommand(string cmd, string a1) {
             return TRUE;
         case "racefollow":
             self.race_follow = (stof(a1) != 0);
+            return TRUE;
+        case "raceview":
+            if (race_view)
+                Race_ViewCommand(a1, stof(argv(2)));
             return TRUE;
         case "unrace":
             if (self == race_racer)

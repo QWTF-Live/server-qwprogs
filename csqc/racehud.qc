@@ -241,11 +241,9 @@ void(PanelID panelid, string text) drawRaceCard = {
     y += lh;
     vector tcol = (rcd_flags & RACE_CARD_RECORD) ? RACE_COL_GOLD : ((rcd_flags & RACE_CARD_PB) ? RACE_COL_PB : MENU_TEXT_1);
     drawstring([x, y], Race_FormatUs(rcd_us), big, tcol, 1, 0);
-    string rk = "";
-    if (rcd_verdict && rcd_vrank)
-        rk = sprintf("rank %d", rcd_vrank);
-    else if (rcd_rank)
-        rk = sprintf("rank %d?", rcd_rank);
+    // The web app's rank once it has answered, the server's own until then.
+    float rank = (rcd_verdict && rcd_vrank) ? rcd_vrank : rcd_rank;
+    string rk = rank ? sprintf("rank %d", rank) : "";
     RaceHud_Right([pos_x + size_x - 6 * ts, y + 4 * ts], rk, sz, tcol, 1);
     y += big_y + 4 * ts;
 

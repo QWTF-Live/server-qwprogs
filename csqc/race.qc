@@ -733,8 +733,12 @@ void Race_GhostLook(entity e, float slot) {
 // ---------------------------------------------------------------- ghost tracks
 // Each ghost entity holds its own samples (no shared ring): a window of the
 // newest RCG_N in game, the whole trace in the race view.  7.4's
-// reconstruction over them.
-const float RCG_N = 32;
+// reconstruction over them.  The window has to reach from the drawn time,
+// 50 ms back for the run/stand test, to the server's lead
+// (ssqc/raceghost.qc RG_LEAD_MS, 500 ms) ahead of it: 32 samples on the
+// 13 ms frame grid span 416 ms, and with the samples dense the drawn time fell
+// before the oldest kept, holding the ghost on its first sample and standing.
+const float RCG_N = 64;
 // One declaration each: a list declares only its first as a field pointer.
 .float *rcg_t;
 .float *rcg_p;

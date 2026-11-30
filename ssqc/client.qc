@@ -280,6 +280,27 @@ static void SetupMinPing() {
     }
 }
 
+// Player and spectator slots by mode, 32 in all.  In a pug or a duel whoever is
+// not playing spectates (ssqc/spect.qc), and in a race everyone but the racer
+// does: half and half.  Everything else keeps the legacy 24 and 8, set here too so a
+// server switched over from a pug does not keep 16 spectators and grow past 32
+// slots, which the engine sizes as maxclients + maxspectators.
+// Called after Pug_Init, which is what sets pugmode.
+static void SetupClientSlots() {
+    float players = 24, specs = 8;
+    if (duelmode) {
+        players = 2;
+        specs = 16;
+    } else if (PugGame() || race_mode) {
+        players = 16;
+        specs = 16;
+    }
+    if (cvar("maxclients") != players)
+        cvar_set("maxclients", ftos(players));
+    if (cvar("maxspectators") != specs)
+        cvar_set("maxspectators", ftos(specs));
+}
+
 void () DecodeLevelParms = {
     local float fl;
     local string st;
@@ -1032,6 +1053,7 @@ void () DecodeLevelParms = {
     Pug_Init();
     PublishGameMode(FALSE);
     SetupMinPing();
+    SetupClientSlots();
 
     Config_Final();
 };

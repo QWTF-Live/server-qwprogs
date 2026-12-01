@@ -434,6 +434,9 @@ void() CSQC_Parse_Event = {
         case MSG_SPAWN_DEBUG:
             SpawnDebug_Receive();
             break;
+        case MSG_NEED_LOGIN:
+            need_login = readbyte();
+            break;
         case MSG_MIGRATE_LOGIN:
             printf("%sLogin saved.\n", kQWTF);
             Config.login_token = readstring();

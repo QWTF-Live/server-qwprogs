@@ -148,6 +148,50 @@ var fo_menu FO_MENU_TEAM = {
         }
     }
 };
+// Where a login is needed and you have none, joining is refused, so the team
+// list gives way to how to get one.  MSG_NEED_LOGIN sets it.
+float need_login;
+float NeedLogin() {
+    return need_login;
+}
+
+void TF_Menu_Register();
+
+var fo_menu FO_MENU_TEAM_LOGIN = {
+    [0,0], [300,200], "Select Team", FO_MENU_FLAG_USE_MOUSE | FO_MENU_FLAG_CENTER | FO_MENU_FLAG_SHOW_SHORTCUTS, {
+        {"1","Register","","Playing here needs a login token",FO_MENU_STATE_NORMAL,{TF_Menu_Register();},MENU_BUTTON},
+        MenuSpacer,
+        {"0","Spectate","","",FO_MENU_STATE_NORMAL,{localcmd("observe\n");Menu_Cancel();},MENU_BUTTON},
+    }, 3, TRUE, {
+        if (intermission)
+            Menu_Cancel();
+        else if (!NeedLogin())
+            CurrentMenu = &FO_MENU_TEAM;    // signed in while it was open
+    }
+};
+
+fo_menu* register_back;
+
+var fo_menu FO_MENU_REGISTER = {
+    [0,0], [380,200], "Register", FO_MENU_FLAG_USE_MOUSE | FO_MENU_FLAG_CENTER, {
+        {"","Join the Discord: discord.qwtf.live","","",FO_MENU_STATE_DISABLED,{},MENU_BUTTON},
+        {"","Type /token there for your login token","","",FO_MENU_STATE_DISABLED,{},MENU_BUTTON},
+        {"","Then in the console here: login <token>","","",FO_MENU_STATE_DISABLED,{},MENU_BUTTON},
+        MenuSpacer,
+        {"0","Back","","",FO_MENU_STATE_NORMAL,{CurrentMenu = register_back;},MENU_BUTTON},
+    }, 5, TRUE, {
+        if (!NeedLogin())
+            CurrentMenu = register_back;    // done: back to joining
+    }, 0, "The token is saved, so this is once only"
+};
+
+void TF_Menu_Register() {
+    register_back = CurrentMenu;
+    printf("To play here: join the Discord at discord.qwtf.live, type /token there, then enter login <token> in this console.\n");
+    CurrentMenu = &FO_MENU_REGISTER;
+    fo_hud_menu_active = TRUE;
+}
+
 var fo_menu FO_MENU_CLASS = {
     [0,0], [300,200], "Select Class", FO_MENU_FLAG_USE_MOUSE | FO_MENU_FLAG_CENTER | FO_MENU_FLAG_SHOW_SHORTCUTS | FO_MENU_FLAG_SHOW_VALUES, {
         {"1","Scout","","Fastest but weakest. Has a scanner (menu) and a `dash` (special)",FO_MENU_STATE_NORMAL,{localcmd("cmd changeclass 1\n");Menu_Cancel();},MENU_BUTTON},
@@ -999,6 +1043,10 @@ float Race_IsSpectator() {
 }
 
 void Race_MenuPrimary() {
+    if (NeedLogin()) {
+        TF_Menu_Register();
+        return;
+    }
     if (Race_IsSpectator()) {
         localcmd("join\n");
         Menu_Cancel();
@@ -1022,15 +1070,17 @@ void Race_MenuUpdate() {
     float spec = Race_IsSpectator();
     float ph = Race_MenuRacePhase();
     fo_menu_option* o = &FO_MENU_RACE.options[0];
-    if (spec)
+    if (NeedLogin())
+        o->name = "Register";
+    else if (spec)
         o->name = "Join game";
     else if (race_cl_role == 1)
         o->name = Race_Running(ph) ? "Restart run" : "Start run";
     else
         o->name = race_cl_racer != "" ? sprintf("%s is racing", race_cl_racer) : "Join race";
     // Someone else has the course: nothing to join until they stop.
-    o->state = (!spec && race_cl_role != 1 && race_cl_racer != "") ? FO_MENU_STATE_DISABLED
-                                                                    : FO_MENU_STATE_NORMAL;
+    o->state = (!spec && race_cl_role != 1 && race_cl_racer != "" && !NeedLogin())
+                   ? FO_MENU_STATE_DISABLED : FO_MENU_STATE_NORMAL;
 
     FO_MENU_RACE.options[1].value = race_cl_course;
     FO_MENU_RACE.options[1].state = race_cl_role == 1 ? FO_MENU_STATE_NORMAL : FO_MENU_STATE_DISABLED;
@@ -1190,11 +1240,16 @@ void TF_Menu_Team(float force) = {
         TF_Menu_Race(force);
         return;
     }
-    if(fo_hud_menu_active && CurrentMenu == &FO_MENU_TEAM && force != 2) {
+    if(fo_hud_menu_active && (CurrentMenu == &FO_MENU_TEAM || CurrentMenu == &FO_MENU_TEAM_LOGIN) && force != 2) {
         Menu_Cancel();
         return;
     }
     if(fo_hud_menu_active && force != 1) {
+        return;
+    }
+    if (NeedLogin()) {
+        CurrentMenu = &FO_MENU_TEAM_LOGIN;
+        fo_hud_menu_active = TRUE;
         return;
     }
     // A spectator's stats are whoever they follow: no team of their own.

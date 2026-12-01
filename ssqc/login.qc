@@ -4,6 +4,24 @@ float TFL_IsLoggedIn() {
     return self.tfl_id != "";
 }
 
+// Whether p has to sign in before joining a team, for the client's menus.  A
+// message to p alone rather than a stat: a spectator's stats are whoever they
+// track, and spectator is where these players wait.  Sent on change, and once
+// a map, since CSQC starts afresh with each.
+.float tfl_need_login_sent;     // what was last sent, plus one; 0 never
+
+void TFL_UpdateNeedLogin(entity p) {
+    float want = (login_required && p.tfl_id == "");
+    if (p.tfl_need_login_sent == want + 1)
+        return;
+    p.tfl_need_login_sent = want + 1;
+    msg_entity = p;
+    WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET);
+    WriteByte(MSG_MULTICAST, MSG_NEED_LOGIN);
+    WriteByte(MSG_MULTICAST, want);
+    multicast('0 0 0', MULTICAST_ONE_R_NOSPECS);
+}
+
 void TFL_SendLogin() {
     static const float kMaxTries = 3;
 
@@ -90,6 +108,7 @@ static float TFL_ValidateLogin(string token, float flags = 0) {
     }
 
     Admin_PrimeLevel(self);
+    TFL_UpdateNeedLogin(self);
 
     return TRUE;
 }
@@ -98,6 +117,7 @@ void TFL_AutoTeam();
 
 float TFL_CheckLogin(string token, float flags = 0) {
     float is_web_check = flags & kCheckLoginFromWeb;
+    TFL_UpdateNeedLogin(self);  // connect comes through here, on every map
     if (TFL_IsLoggedIn() && !is_web_check)
         return TRUE;
 
@@ -134,4 +154,5 @@ void TFL_ClearLogin(entity player) {
     player.tfl_username = 0;
     player.tfl_raw_token = "";
     forceinfokey(player,"*tfl_token", "");
+    TFL_UpdateNeedLogin(player);
 }

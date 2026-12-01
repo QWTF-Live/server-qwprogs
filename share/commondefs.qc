@@ -286,6 +286,8 @@ float RJ_On();
 #define MSG_PM_DOOR_COLLIDE 45
 // Race mode events, reliable, to everyone (share/race.qc, RACEMSG_*).
 #define MSG_RACE            46
+// Whether you have to sign in before joining a team (ssqc/login.qc).
+#define MSG_NEED_LOGIN      47
 
 // What happened to a player during one command, as each side saw it.  The
 // client records its own while predicting; the server records its own and

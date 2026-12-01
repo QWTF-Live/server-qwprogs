@@ -15,8 +15,8 @@ void () SpectatorThink;
 void FO_RefreshUserSettings(entity p);
 void Race_SpectatorConnect();
 
-// In a pug or a duel you are on a team or you are a spectator; pub keeps the
-// legacy teamless player.  Connecting without a team
+// In a pug, a duel or race mode you are on a team or you are a spectator; pub
+// keeps the legacy teamless player.  Connecting without a team
 // spectates, and choosing a team from spectator joins and sets it in one step
 // (changeteam); a bare `join` opens the team menu rather than making a player
 // with no team.  A team refused after the join puts them back.
@@ -24,19 +24,18 @@ void Race_SpectatorConnect();
 // Not where the engine could not bring you back: `join` refuses on a server
 // with a player password and `observe` on one with a spectator password.
 // Those keep the teamless player.  So does a client without join/observe
-// (qwbot): the engine refuses its observe.  Race mode keeps its own queue of
-// waiting players.
+// (qwbot): the engine refuses its observe.  In race mode the one team is the
+// racer's: `cmd race` and Select Team join it from spectator; unracing leaves
+// the racer waiting, teamless, until the next map spawns them as a spectator.
 //
 // The engine locks join/observe for 2 s after either.  The fork's 4b903cd5d
 // lets the mod's own skip it; without it a team picked within 2 s of being
 // moved to spectator is refused with "Please wait", and a refused team leaves
 // the player teamless rather than back in spectator.
 float Spec_Supported(entity p) {
-    if (!(PugGame() || duelmode))
+    if (!(PugGame() || duelmode || race_mode))
         return FALSE;   // pub keeps its teamless players
-    if (infokeyf(world, "needpass") & 3)
-        return FALSE;
-    return !race_mode;
+    return !(infokeyf(world, "needpass") & 3);
 }
 
 // maxspectators bounds the move as well as a spectator connecting.  Past it

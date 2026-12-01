@@ -2553,10 +2553,17 @@ float Race_ClientCommand(string cmd, string a1) {
     switch (cmd) {
         case "race":
             if (self != race_racer) {
-                if (race_racer)
+                if (race_racer) {
                     Race_Occupied(self);
-                else
-                    TeamFortress_TeamSet(1);
+                    return TRUE;
+                }
+                // From spectator, as Select Team does: a player first.
+                if (self.classname == "observer") {
+                    clientcommand(self, "join");
+                    if (self.classname != "player")
+                        return TRUE;    // refused; the engine said why
+                }
+                TeamFortress_TeamSet(1);
                 return TRUE;
             }
             Race_PendReset();

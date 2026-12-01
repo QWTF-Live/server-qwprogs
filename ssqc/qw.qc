@@ -948,7 +948,6 @@ float qwtf_debug;       // localinfo qwtf_debug: enables the debug commands
 .string tfl_raw_token;
 .string tfl_username;
 .string tfl_id;
-.string tfl_foid;
 
 .string old_fo_login, old_fo_token;
 

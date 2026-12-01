@@ -77,27 +77,58 @@ void TFL_TestLogin(string token) {
     }
 }
 
-static float TFL_ValidateLogin(string token, float flags = 0) {
-    tokenizebyseparator(token, ":");
+// *tfl_token carries a login across map changes as user:id:digest, the digest
+// salted per server process: the salt is made on first use and kept in
+// localinfo, which survives a map change.
+string tfl_salt;  // this map's copy: localinfo is set by a command, next frame
+
+static string TFL_Salt() {
+    if (tfl_salt == "")
+        tfl_salt = infokey(world, "tfl_salt");
+    if (tfl_salt == "") {
+        tfl_salt = digest_hex("SHA1", ftos(random()), ftos(random()), ftos(random()),
+                              strftime(FALSE, "%Y%m%d%H%M%S"));
+        localcmd("localinfo tfl_salt ", tfl_salt, "\n");
+    }
+    return tfl_salt;
+}
+
+static string TFL_SessionCookie(string username, string id) {
+    return substring(digest_hex("SHA1", TFL_Salt(), username, id), 0, 10);
+}
+
+// restore: the token is the player's own *tfl_token, which only the server
+// sets, so the session form is accepted too -- and a full token, as servers
+// before this one stored.  A token handed in any other way must be a full one.
+static float TFL_ValidateLogin(string token, float flags = 0, float restore = FALSE) {
+    float n = tokenizebyseparator(token, ":");
     string username = argv(0);
     string id = argv(1);
-    string foid = argv(2);
-    string dig = argv(3);
+    string dig;
 
-    if (flags & kCheckLoginDbg) dprint(sprintf(" VAL: %s = %s/%s/%s [%s]\n",
-                token, id, foid, dig, MakeLoginCookie(username, id, foid)));
-
-    if (strlen(dig) != 10 || dig != MakeLoginCookie(username, id, foid))
-        return FALSE;
+    // A full token is user:id:foid:digest.  The foid takes part only in the
+    // digest the web signed; nothing here uses it.
+    if (n == 3 && restore) {
+        dig = argv(2);
+        if (dig != TFL_SessionCookie(username, id))
+            return FALSE;
+    } else {
+        string foid = argv(2);
+        dig = argv(3);
+        if (flags & kCheckLoginDbg) dprint(sprintf(" VAL: %s = %s/%s/%s [%s]\n",
+                    token, id, foid, dig, MakeLoginCookie(username, id, foid)));
+        if (strlen(dig) != 10 || dig != MakeLoginCookie(username, id, foid))
+            return FALSE;
+    }
 
     if (flags & kCheckLoginDbg) dprint(sprintf(" VAL SUCCESS: %s\n", token));
 
     self.tfl_username = username;
     self.tfl_id = id;
-    self.tfl_foid = foid;
     self.tfl_raw_token = token;  // Checked on LOGIN_REQUEST response
 
-    forceinfokey(self,"*tfl_token", token);
+    forceinfokey(self, "*tfl_token", sprintf("%s:%s:%s", username, id,
+                                             TFL_SessionCookie(username, id)));
 
     switch (username) {
         case "newby":
@@ -122,13 +153,16 @@ float TFL_CheckLogin(string token, float flags = 0) {
         return TRUE;
 
     if (flags & kCheckLoginDbg) dprint(sprintf("CHECKLOGIN 1: %s\n", token));
-    if (token == string_null)
+    float restore = (token == string_null);
+    if (restore)
         token = infokey(self, "*tfl_token");
     if (flags & kCheckLoginDbg) dprint(sprintf("CHECKLOGIN 2: %s\n", token));
 
-    if (token != string_null && TFL_ValidateLogin(token, flags)) {
+    if (token != string_null && TFL_ValidateLogin(token, flags, restore)) {
         if (flags & kCheckLoginDbg) dprint(sprintf("CHECKLOGIN PASS: %s\n", token));
-        if (!is_web_check)
+        // A restore has only the session form, which the web cannot check;
+        // the client sends its saved token again as it connects anyway.
+        if (!is_web_check && !restore)
             WEB_CheckLoginRequest(self, token);
         TFL_AutoTeam();
         return TRUE;
@@ -150,7 +184,6 @@ void TFL_MigrateLoginStart(string fo_token = "") {
 
 void TFL_ClearLogin(entity player) {
     player.tfl_id = 0;
-    player.tfl_foid = 0;
     player.tfl_username = 0;
     player.tfl_raw_token = "";
     forceinfokey(player,"*tfl_token", "");

@@ -32,9 +32,15 @@ void Race_SpectatorConnect();
 // lets the mod's own skip it; without it a team picked within 2 s of being
 // moved to spectator is refused with "Please wait", and a refused team leaves
 // the player teamless rather than back in spectator.
+float race_view;        // ssqc/raceghost.qc
+
 float Spec_Supported(entity p) {
     if (!(PugGame() || duelmode || race_mode))
         return FALSE;   // pub keeps its teamless players
+    // The web race viewer's own server: its one client is the page, which
+    // pauses it.  The engine releases a pause when no client is a player.
+    if (race_view)
+        return FALSE;
     return !(infokeyf(world, "needpass") & 3);
 }
 

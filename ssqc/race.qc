@@ -2045,7 +2045,7 @@ const float RACE_VIEW_START_MS = -1000;
 const float RACE_VIEW_TAIL_MS = 2000;     // qwtf-logs Race::View::TAIL_MS
 const float RACE_VIEW_STEP_MS = 250;      // a replay step: within RACE_BODY_SEGS samples
 static float race_view_ms, race_view_play, race_view_time;
-static float race_view_seek_to, race_view_seeking;
+static float race_view_seek_to, race_view_seeking, race_view_seek_at;
 
 static float Race_ViewEndMs() {
     return RG_SlowestUs() / 1000 + RACE_VIEW_TAIL_MS;
@@ -2212,11 +2212,21 @@ static float Race_ViewSeek(float t) {
     return TRUE;
 }
 
+// Where a pending seek lands.  One asked for before the world snapshot waits
+// for it, while the page's clock, playing, runs on from the moment it asked:
+// the time since then is added, so the game keeps to the page.
+static float Race_ViewSeekTarget() {
+    float t = race_view_seek_to;
+    if (race_view_play)
+        t += (time - race_view_seek_at) * 1000;
+    return t;
+}
+
 // While paused StartFrame does not run: a seek made then is done here.
 void Race_PausedTic() {
     if (race_view && race_view_seeking && ws_ready) {
         race_view_seeking = FALSE;
-        Race_ViewSeek(race_view_seek_to);
+        Race_ViewSeek(Race_ViewSeekTarget());
     }
 }
 
@@ -2229,10 +2239,12 @@ static void Race_ViewCommand(string what, float v) {
             break;
         case "seek":
             race_view_seek_to = v;
+            race_view_seek_at = time;
             race_view_seeking = TRUE;
             break;
         case "restart":
             race_view_seek_to = RACE_VIEW_START_MS;
+            race_view_seek_at = time;
             race_view_seeking = TRUE;
             race_view_play = TRUE;
             setpause(FALSE);
@@ -2263,7 +2275,7 @@ static void Race_ViewClock(float ms) {
 static void Race_ViewFrame() {
     if (race_view_seeking) {
         race_view_seeking = FALSE;
-        if (!Race_ViewSeek(race_view_seek_to)) {
+        if (!Race_ViewSeek(Race_ViewSeekTarget())) {
             race_show_retry_at = time + RACE_SHOW_RETRY_S;
             return;
         }

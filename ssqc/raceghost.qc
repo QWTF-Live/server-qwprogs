@@ -1243,6 +1243,8 @@ void RG_DropViewer(entity v) {
 }
 
 float RG_DefaultSee(entity v) {
+    if (race_view)
+        return RACE_SEE_ALL;    // the page's runs, whatever their slots
     return v.is_spectator ? RACE_SEE_SPECTATOR : RACE_SEE_RACER;
 }
 

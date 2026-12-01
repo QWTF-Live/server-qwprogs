@@ -217,11 +217,13 @@ void() CSQC_Parse_Event = {
                             FO_MENU_TEAM.options[i].value = ftos(readbyte());
                             FO_MENU_TEAM.options[i].state = FO_MENU_STATE_NORMAL;
                         } else {
-                            FO_MENU_TEAM.options[i].state = FO_MENU_STATE_DISABLED;
+                            // Not a team on this map.
+                            FO_MENU_TEAM.options[i].state = FO_MENU_STATE_HIDDEN;
                         }
                     }
 
-                    if(TF_GameMode() & GAMEMODE_QUAD) {
+                    // Pug has all-time places too (Pug_AllTimeAllowed).
+                    if(TF_GameMode() & (GAMEMODE_QUAD | GAMEMODE_PUG)) {
                         switch (getstatf(STAT_ALL_TIME)) {
                             case ALL_TIME_ATTACK:
                                 FO_MENU_TEAM.options[6].state = FO_MENU_STATE_DISABLED;

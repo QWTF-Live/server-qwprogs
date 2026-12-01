@@ -1271,7 +1271,7 @@ void TF_Menu_Team(float force) = {
                 FO_MENU_TEAM.options[i].state = FO_MENU_STATE_DISABLED;
             } 
         } else {
-            FO_MENU_TEAM.options[i].state = FO_MENU_STATE_DISABLED;
+            FO_MENU_TEAM.options[i].state = FO_MENU_STATE_HIDDEN;   // not on this map
         }
     }
     localcmd("cmd changeteam\n");

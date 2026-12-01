@@ -370,3 +370,16 @@ Only works in ssqc
 ```
 fteqcc64 ./ssqc/progs.src -fdumpfilenames
 ```
+
+Control points
+--------------
+
+TF2-style control points for maps; the keys and the rules are at the top of `ssqc/controlpoint.qc`.
+
+* Entities: `team_control_point`, `trigger_capture_area` (a brush, or a point entity with `mins`/`maxs`), `team_control_point_round` (stages), `team_control_point_master`, `tf_logic_koth`, and `controlpoint` on `info_player_teamspawn` (the spawn is used only while its team owns that point). Teams are ours: 1 blue, 2 red, 3 yellow, 4 green
+* A capture activates the goal named by the point's `cap_goal_team<n>`, with a capturer as the activating player
+* `area_decay_time` how long full progress takes to decay to nothing with nobody on the point; unset is `area_time_to_cap`, `-1` never
+* Modes: KOTH (`tf_logic_koth`) with overtime; in pugs a stopwatch, where round 2 must take more points than round 1, or as many in less time; in pubs owning every point wins and the points reset
+* Pug attack/defence maps put their control point entities in the `fo_roundchange` switch group, so round 2 flips owners and capture rights
+* HUD panel `controlpoints`
+* A map can be given points without a rebuild: the server loads `maps/<map>.ent` in place of the bsp's entities

@@ -4,6 +4,8 @@
 #define ENT_DOOR       103
 #define ENT_RACEGHOST  104
 #define ENT_RACEGHOSTPROJ 105
+#define ENT_CONTROLPOINT 106
+#define ENT_CPSTATE    107
 
 // Below apply to both CSQC & SSQC ents
 .float antilag_ms;

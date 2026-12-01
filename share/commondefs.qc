@@ -463,7 +463,7 @@ enum {
 // Private NOSPECS prediction packets and player-only door companions are not
 // recorded; changes to their paired SSQC/CSQC readers do not version demos.
 #define TFL_VER_INFOKEY "tfl_ver"
-#define TFL_VER 4
+#define TFL_VER 5
 
 // Separate from the above, and do not conflate them.  tfl_ver rides serverinfo
 // and answers "how do I interpret this game", for a client or an mvd.  This one
@@ -478,6 +478,31 @@ enum {
 // that: a stint ended by a round or map boundary ran to exactly that boundary,
 // where one ended by a disconnect ran to whenever they went.  Without this a
 // reader has to approximate the boundary cases from the last event it saw.
+// Control points (ssqc/controlpoint.qc): a point's state, its sendflags, and
+// the round state's sendflags.
+enum {
+    CPS_IDLE,
+    CPS_CAPPING,
+    CPS_HELD,       // on it, fewer than team_numcap
+    CPS_BLOCKED,    // another team is on it too
+    CPS_REVERTING,  // the owner, or another capper, taking progress back
+    CPS_DECAYING,   // nobody on it
+};
+
+enumflags {
+    CPN_INFO,
+    CPN_OWNER,
+    CPN_CAP,
+};
+#define CPN_ALL (CPN_INFO | CPN_OWNER | CPN_CAP)
+
+enumflags {
+    CPG_MODE,
+    CPG_KOTH,
+    CPG_STOPWATCH,
+};
+#define CPG_ALL (CPG_MODE | CPG_KOTH | CPG_STOPWATCH)
+
 #define CC_CHANGE     "change"      // picked a different class
 #define CC_DISCONNECT "disconnect"  // left the game
 #define CC_MAP_END    "mapEnd"      // map ending, everyone closed out
@@ -487,6 +512,7 @@ enum {
 #define TFL_VER_PADGATES       2   // each push volume ends with its team and class
 #define TFL_VER_PROJGROUND     3   // projectile position updates carry grounded state
 #define TFL_VER_RACE           4   // race: FOWP_RACE predict block, MSG_RACE, ENT_RACEGHOST, stats 44/45
+#define TFL_VER_CONTROLPOINTS  5   // ENT_CONTROLPOINT and ENT_CPSTATE
 
 // v1 name, then the name it replaced.
 #define SBK_TEAM_APPARENT "stn"   // team as others see it; a spy's disguise

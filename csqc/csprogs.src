@@ -37,6 +37,7 @@ tfx.qc
 sui_sys.qc
 vote.qc
 racehud.qc
+controlpoint.qc
 status.qc
 menu.qc
 particles.qc

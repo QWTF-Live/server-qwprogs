@@ -515,9 +515,12 @@ void AddToBodyQueue(entity ent) {
 
 void DoorNet_BeginFrame();
 void Race_Frame();
+void CP_Frame();
+
 void () StartFrame = {
     DoorNet_BeginFrame();
     Race_Frame();
+    CP_Frame();
     SpawnProtect_Pulse();
     DoorNet_Frame();
     PMQC_ServerVars();

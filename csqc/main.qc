@@ -920,6 +920,12 @@ void(float isnew) CSQC_Ent_Update = {
         case ENT_RACEGHOSTPROJ:
             EntUpdate_RaceGhostProj(isnew);
             break;
+        case ENT_CONTROLPOINT:
+            EntUpdate_ControlPoint(isnew);
+            break;
+        case ENT_CPSTATE:
+            EntUpdate_CPState(isnew);
+            break;
         default:
             error("Unhandled CSQC entity\n");
             return;

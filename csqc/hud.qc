@@ -1243,6 +1243,11 @@ void Hud_UpdateView(float width, float height, float menushown) {
         Hud_RedrawCachedPanel(rc, width, height);
     }
 
+    // So are capture bars and the KOTH clocks.
+    FO_Hud_Panel* cpp = getHudPanel(HUDP_CONTROLPOINTS);
+    if (cpp->Display && id != HUDP_CONTROLPOINTS && CPC_Active())
+        Hud_RedrawCachedPanel(cpp, width, height);
+
     HRC_Render();
     Race_DrawPanels(width, height);
 }

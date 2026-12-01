@@ -1745,6 +1745,14 @@ float (vector orig) CheckSpawnPoint =
     return 1;
 };
 
+float CP_SpawnUsable(entity spot);
+
+// A spot the map has switched on: its goal criteria, and the control point
+// it may depend on.
+static float TeamSpawnOn(entity spot) {
+    return Activated(spot, self) && CP_SpawnUsable(spot);
+}
+
 // Spawn keys as the map sets them, indexed by team - 1.
 static const string kTeamSpawnKey[4] = {"ts1", "ts2", "ts3", "ts4"};
 
@@ -1768,7 +1776,7 @@ static entity FindTeamSpawnClassic(float team_num, string key) {
             return world;
 
         float ok = CheckSpawnPoint(spot.origin);
-        if (!Activated(spot, self))
+        if (!TeamSpawnOn(spot))
             ok = 0;
 
         if (ok || attempts >= 30) {
@@ -1790,13 +1798,13 @@ static entity FindTeamSpawnRandom(float team_num, string key) {
 
     float usable = 0;
     for (i = 0; i < count; i++)
-        if (Activated(spots[i], self) && CheckSpawnPoint(spots[i].origin))
+        if (TeamSpawnOn(spots[i]) && CheckSpawnPoint(spots[i].origin))
             usable++;
 
     if (usable) {
         float pick = floor(random() * usable);
         for (i = 0; i < count; i++) {
-            if (!Activated(spots[i], self) || !CheckSpawnPoint(spots[i].origin))
+            if (!TeamSpawnOn(spots[i]) || !CheckSpawnPoint(spots[i].origin))
                 continue;
             if (pick <= 0)
                 return spots[i];
@@ -1808,7 +1816,7 @@ static entity FindTeamSpawnRandom(float team_num, string key) {
     // returned whatever it had landed on, so a crowded spawn still spawns you
     // -- prefer one the map has activated, else anything.
     for (i = 0; i < count; i++)
-        if (Activated(spots[i], self))
+        if (TeamSpawnOn(spots[i]))
             return spots[i];
 
     return spots[floor(random() * count)];

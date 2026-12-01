@@ -465,6 +465,7 @@ enum PanelID:float {
     HUDP_RACE_BOARD,
     HUDP_RACE_CARD,
     HUDP_RACE_PODIUM,
+    HUDP_CONTROLPOINTS,
     HUDP_OPTIONS,  // Should be the last HUD element so that it's always on top.
     HUDP_LAST = HUDP_OPTIONS,
 

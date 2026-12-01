@@ -109,6 +109,12 @@ float (float tno) TeamFortress_TeamGetNoPlayersExcludingAllTime;
 void UpdateClientMenu_Close(entity pl);
 void (entity pl, string...count) Status_Print;
 void () ActivateOrgGame;
+void CP_RoundStart(float round_no);
+float CP_RoundSeconds(float round_no);
+float CP_HoldRound();
+void CP_RoundTimeUp();
+void CP_FinishMatch();
+void CP_SwapTeams(entity e);
 
 #define kPugRosterMax 10
 #define kPugNumClasses 12
@@ -127,6 +133,7 @@ static struct {
     float last_sec;         // last whole second announced, -1 = none yet
     float last_min;         // last minute pushed to serverinfo status
     float forced;           // admin forcestart, skip waiting
+    float ended_early;      // pug_nextround or a control point win: no overtime
     entity ent;             // the "round" entity driving the phase think
     float ready;            // how many players have readied up
     float msg_secs;         // seconds in prematch, for the periodic nag
@@ -764,6 +771,12 @@ static void Pug_SwitchGroupTeams(float group) {
                 if (c.enemy)
                     c.enemy.team_no = c.team_no;
                 break;
+            case "team_control_point":
+            case "trigger_capture_area":
+            case "team_control_point_round":
+            case "team_control_point_master":
+                CP_SwapTeams(c);
+                break;
         }
     }
 
@@ -900,6 +913,14 @@ void Pug_BeginRound(float round_no) {
     Pug_ResetWorld();
     Pug_ApplyRoles(round_no);
     Pug_ApplyRoundChange(round_no);
+    CP_RoundStart(round_no);
+
+    // A stopwatch's second round has only as long as the first took.
+    float round_secs = pug.round_time * 60;
+    float cp_secs = CP_RoundSeconds(round_no);
+    if (cp_secs > 0 && cp_secs < round_secs)
+        round_secs = cp_secs;
+    pug.ended_early = FALSE;
 
     // Respawn everyone into the round's own spawn points, which the round
     // change above may just have moved.
@@ -926,11 +947,11 @@ void Pug_BeginRound(float round_no) {
         ReportMatchResult(kReportHalftime);
     }
 
-    Pug_EnterPhase(PUG_ROUND, pug.round_time * 60);
+    Pug_EnterPhase(PUG_ROUND, round_secs);
     round_start_time = time;
 
     Stats_CaptureRoundBase();
-    UpdateClientQuadRoundBegin(world, pug.round_time);
+    UpdateClientQuadRoundBegin(world, round_secs / 60);
     UpdateClient_SetNextEndTime(pug.deadline);
     Pug_PushPrematchState(FALSE);
 
@@ -988,8 +1009,8 @@ void Pug_EnterIntermission() {
     Pug_SetStatus("Standby");
     Pug_PushPrematchState(TRUE);
 
-    bprint(2, "ROUND TIME OVER\nNext round begins in ",
-           ftos(delay), " seconds\n");
+    bprint(2, pug.ended_early ? "ROUND OVER\n" : "ROUND TIME OVER\n",
+           "Next round begins in ", ftos(delay), " seconds\n");
     UpdateClient_SetNextEndTime(pug.deadline);
 }
 
@@ -1032,6 +1053,7 @@ void Pug_EndMatch() {
     UpdateClient_SetNextEndTime(0);
     localcmd("timelimit 0\n");
 
+    CP_FinishMatch();
     bprint(2, Pug_WinnerName(Pug_Winner()));
 
     AnnounceEvent("game_end", __NULL__);
@@ -1471,6 +1493,10 @@ void Pug_Think() {
             Pug_BeginRound(1);
             break;
         case PUG_ROUND:
+            // Overtime: the clock has run out with a capture still live.
+            if (!pug.ended_early && CP_HoldRound())
+                break;
+            CP_RoundTimeUp();
             if (pug.round < kPugRounds)
                 Pug_EnterIntermission();
             else
@@ -1519,7 +1545,19 @@ float Pug_NextRound() {
     }
 
     pug.deadline = time;
+    pug.ended_early = TRUE;
     bprint(2, self.netname, " ended the round early.\n");
+    return TRUE;
+}
+
+// A control point decided the round: end it now, as pug_nextround does.
+// FALSE outside a pug round, where the points reset themselves instead.
+float Pug_CPRoundOver() {
+    if (!pugmode || pug.state != PUG_ROUND)
+        return FALSE;
+    pug.deadline = time;
+    pug.ended_early = TRUE;
+    pug.ent.nextthink = time;
     return TRUE;
 }
 

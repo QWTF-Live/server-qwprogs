@@ -752,6 +752,12 @@ const float RCG_N = 64;
 .float rcg_cut_ms;              // the view: samples past the row's time are not played
 .float rcg_drawn_at;            // drawn this frame, at .origin: a name tag goes on it
 .float rcg_run;                 // the view: the run's index
+// Health and armour (e 10, 7.2): when they changed, in time order.  A trace
+// without them leaves rcg_hn 0.
+.float *rcg_ht;
+.float *rcg_hh;
+.float *rcg_ha;
+.float rcg_hn, rcg_hcap;
 
 void RCG_Alloc(entity e, float cap) {
     e.rcg_t = memalloc(sizeof(float) * cap);
@@ -761,6 +767,12 @@ void RCG_Alloc(entity e, float cap) {
     e.rcg_o = memalloc(sizeof(vector) * cap);
     e.rcg_cap = cap;
     e.rcg_n = 0;
+    // At most one change per sample, and the values the trace starts with.
+    e.rcg_ht = memalloc(sizeof(float) * (cap + 1));
+    e.rcg_hh = memalloc(sizeof(float) * (cap + 1));
+    e.rcg_ha = memalloc(sizeof(float) * (cap + 1));
+    e.rcg_hcap = cap + 1;
+    e.rcg_hn = 0;
 }
 
 void RCG_Free(entity e) {
@@ -771,7 +783,61 @@ void RCG_Free(entity e) {
     memfree(e.rcg_y);
     memfree(e.rcg_fl);
     memfree(e.rcg_o);
+    memfree(e.rcg_ht);
+    memfree(e.rcg_hh);
+    memfree(e.rcg_ha);
     e.rcg_cap = e.rcg_n = 0;
+    e.rcg_hcap = e.rcg_hn = 0;
+}
+
+// Health h and armour a from run time t, in order and once (an update
+// repeats samples).  A full list drops its oldest.
+void RCG_InsertHealth(entity e, float t, float h, float a) {
+    float *tt = e.rcg_ht;
+    float *hh = e.rcg_hh;
+    float *aa = e.rcg_ha;
+    float n = e.rcg_hn;
+    float at = n;
+    while (at > 0 && tt[at - 1] >= t) {
+        if (tt[at - 1] == t)
+            return;
+        at--;
+    }
+    if (n == e.rcg_hcap) {
+        if (at == 0)
+            return;
+        for (float i = 1; i < at; i++) {
+            tt[i - 1] = tt[i]; hh[i - 1] = hh[i]; aa[i - 1] = aa[i];
+        }
+        at--;
+    } else {
+        for (float j = n; j > at; j--) {
+            tt[j] = tt[j - 1]; hh[j] = hh[j - 1]; aa[j] = aa[j - 1];
+        }
+        n++;
+    }
+    tt[at] = t;
+    hh[at] = h;
+    aa[at] = a;
+    e.rcg_hn = n;
+}
+
+// Health and armour at run time t: the last change at or before it, the first
+// before any.  FALSE when the ghost has none.
+float RCG_HealthAt(entity e, float t, __out float h, __out float a) {
+    float n = e.rcg_hn;
+    h = a = 0;
+    if (!n)
+        return FALSE;
+    float *tt = e.rcg_ht;
+    float *hh = e.rcg_hh;
+    float *aa = e.rcg_ha;
+    float i = n - 1;
+    while (i > 0 && tt[i] > t)
+        i--;
+    h = hh[i];
+    a = aa[i];
+    return TRUE;
 }
 
 // In order and once: an update repeats the last few samples.  A full window
@@ -1036,6 +1102,7 @@ void EntUpdate_RaceGhost(float isnew) {
         if (gen != self.rcg_gen) {
             self.rcg_gen = gen;
             self.rcg_n = 0;
+            self.rcg_hn = 0;
             self.rcg_end_t = 0;
         }
         self.skin = self.rcg_class;
@@ -1054,6 +1121,11 @@ void EntUpdate_RaceGhost(float isnew) {
             if (y < 0)
                 y += 65536;
             float fl = readbyte();
+            if (fl & RTL_FL_WIRE_HEALTH) {
+                fl -= RTL_FL_WIRE_HEALTH;
+                float hp = readshort();
+                RCG_InsertHealth(self, t, hp, readshort());
+            }
             RCG_Insert(self, t, o, p, y, fl);
         }
     }
@@ -1250,6 +1322,26 @@ float Race_ViewSpeed() {
     vector d = oo[i + 1] - oo[i];
     d_z = 0;
     return vlen(d) * 1000 / (tt[i + 1] - tt[i]);
+}
+
+// The followed ghost's health and armour at its clock, for the HUD's numbers;
+// FALSE when the view follows none or its trace has none.
+float Race_ViewHealth(__out float h, __out float a) {
+    h = a = 0;
+    entity e = race_cam_ghost;
+    if (race_cam_ghost_at != time || !e || wasfreed(e))
+        return FALSE;
+    return RCG_HealthAt(e, RCG_GhostTime(e), h, a);
+}
+
+float Race_HudHealth() {
+    float h, a;
+    return Race_ViewHealth(h, a) ? h : getstatf(STAT_HEALTH);
+}
+
+float Race_HudArmour() {
+    float h, a;
+    return Race_ViewHealth(h, a) ? a : getstatf(STAT_ARMOR);
 }
 
 // A chase camera behind ghost g, turning after its view, smoothed; or its

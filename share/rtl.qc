@@ -19,10 +19,18 @@ enum {
     RTL_KEY,        // k <key> <value>
     RTL_TYPE,       // y <type> <name> <motion> <gravity_pct>: also recorded in the state
     RTL_HEADER,     // rtl <version>
+    RTL_EVENT,      // e <t> <code> <a> <b>
 };
+
+// Event codes (7.2) this tree writes and reads.
+const float RTL_EV_HEALTH = 10;     // a health, b armour, as they became at t
+
 
 const float RTL_MAX_TYPES = 8;
 const float RTL_FL_GROUND = 1, RTL_FL_WATER = 2, RTL_FL_DEAD = 4, RTL_FL_DISCONT = 8, RTL_FL_ITEM = 16;
+// On the ghost wire only (ssqc/raceghost.qc RG_Send), never in a trace: the
+// sample is followed by the health and armour as of it.
+const float RTL_FL_WIRE_HEALTH = 128;
 
 typedef struct {
     float t, x, y, z, p, yaw, fl;       // the newest player sample
@@ -116,6 +124,8 @@ float RTL_Parse(RTL_State* s, string l) {
     }
     if (r == "rtl")
         return RTL_HEADER;
+    if (r == "e" && n >= 5)
+        return RTL_EVENT;
     return RTL_NONE;
 }
 

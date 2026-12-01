@@ -170,6 +170,9 @@ static float RaceView_LoadTrace(float run, string stem) {
                 }
                 break;
             }
+        } else if (k == RTL_EVENT) {
+            if (stof(argv(2)) == RTL_EV_HEALTH)
+                RCG_InsertHealth(g, stof(argv(1)), stof(argv(3)), stof(argv(4)));
         } else if (k == RTL_END) {
             done = TRUE;
         }

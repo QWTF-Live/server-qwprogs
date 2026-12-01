@@ -40,6 +40,7 @@ static float rr_n;
 static float rr_t[RT_RING], rr_x[RT_RING], rr_y[RT_RING], rr_z[RT_RING];
 static float rr_p[RT_RING], rr_yaw[RT_RING], rr_fl[RT_RING];
 static float rt_force;              // a line was written: keep the sample after it
+static float rt_hp, rt_ap;          // the health and armour last written (e 10)
 float rt_lines, rt_bytes, rt_raw, rt_written;
 // Why samples were written: cadence, idle/full, bound, state.
 float rt_why_base, rt_why_idle, rt_why_bound, rt_why_state;
@@ -130,6 +131,10 @@ static void RT_WriteSample(float t, float x, float y, float z, float p, float ya
     rt_written++;
 }
 
+// Health and armour as the HUD shows them: whole points, health not below 0.
+static float RT_Health(entity p) { return max(0, floor(p.health)); }
+static float RT_Armour(entity p) { return max(0, floor(p.armorvalue)); }
+
 // The start keys (7.2).  The trace never carries the login token.
 void RT_Open(entity p, float course, string slug, float rev, float limit_ms) {
     if (rt_fh >= 0)
@@ -176,6 +181,10 @@ void RT_Open(entity p, float course, string slug, float rev, float limit_ms) {
         float ballistic = (FPP_Get(ty)->movetype == MOVETYPE_BOUNCE);
         RT_Put(sprintf("y %d %s %d %d\n", ty, FPP_Name(ty), ballistic, ballistic ? 100 : 0));
     }
+    // Before the first sample, so a reader has them with it.
+    rt_hp = RT_Health(p);
+    rt_ap = RT_Armour(p);
+    RT_Put(sprintf("e 0 %d %d %d\n", RTL_EV_HEALTH, rt_hp, rt_ap));
     RT_WriteSample(0, RT_Q(p.origin_x), RT_Q(p.origin_y), RT_Q(p.origin_z),
                    RT_Pitch(p.v_angle_x), RT_Yaw(p.v_angle_y), RT_Flags(p) | RT_FL_DISCONT, TRUE);
 }
@@ -236,10 +245,21 @@ static void RT_WriteHeld() {
 
 // One raw sample per racer command, at its end, stamped with the run clock:
 // exact physics at exact times.  `discont`: the command teleported.
+static void RT_FlushPending();
+
 void RT_Sample(entity p, float t, float discont) {
     if (rt_fh < 0)
         return;
     rt_raw++;
+    // A change of health or armour (e 10), at this command's end: the sample
+    // before it is kept, and this one after it (the state rule).
+    float hp = RT_Health(p), ap = RT_Armour(p);
+    if (hp != rt_hp || ap != rt_ap) {
+        RT_FlushPending();
+        RT_Put(sprintf("e %d %d %d %d\n", t, RTL_EV_HEALTH, hp, ap));
+        rt_hp = hp;
+        rt_ap = ap;
+    }
     float x = RT_Q(p.origin_x), y = RT_Q(p.origin_y), z = RT_Q(p.origin_z);
     float pp = RT_Pitch(p.v_angle_x), yaw = RT_Yaw(p.v_angle_y), fl = RT_Flags(p);
     if (discont)

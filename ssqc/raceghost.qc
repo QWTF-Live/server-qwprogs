@@ -64,6 +64,10 @@ typedef struct {
     float seq;                      // samples applied; sample q is in slot q % RG_NSEND
     float st[RG_NSEND], sx[RG_NSEND], sy[RG_NSEND], sz[RG_NSEND];
     float sp[RG_NSEND], syaw[RG_NSEND], sfl[RG_NSEND];
+    // Health and armour (e 10): as read, and as of each slot's sample.  A
+    // trace without them never sets has_hp, and its samples carry none.
+    float has_hp, hp, ap, sent_hp, sent_ap;
+    float shp[RG_NSEND], sap[RG_NSEND];
     entity qe[RGQ_MAX];
     float qeid[RGQ_MAX];
     float qmt[RGQ_MAX * RGQ_NMOVE];
@@ -708,6 +712,13 @@ static float RG_ReadNext(entity g) {
             case RTL_GONE:
                 RGQ_Gone(r);
                 break;
+            case RTL_EVENT:
+                if (stof(argv(2)) == RTL_EV_HEALTH) {
+                    r->has_hp = TRUE;
+                    r->hp = stof(argv(3));
+                    r->ap = stof(argv(4));
+                }
+                break;
             case RTL_END:
                 RTL_State *rs = r->rs;
                 RGQ_EndAll(r, rs->tokens >= 2 ? stof(argv(1)) : r->t);
@@ -830,6 +841,15 @@ static void RG_Apply(entity g) {
     r->seq++;
     r->st[k] = r->t; r->sx[k] = r->x; r->sy[k] = r->y; r->sz[k] = r->z;
     r->sp[k] = r->p; r->syaw[k] = r->yaw; r->sfl[k] = r->fl;
+    // A sample carries the health and armour when they changed, and every
+    // RG_NSEND samples, so a viewer who joins mid-run has them within a ring.
+    if (r->has_hp && (k == 0 || r->hp != r->sent_hp || r->ap != r->sent_ap)) {
+        r->sfl[k] |= RTL_FL_WIRE_HEALTH;
+        r->shp[k] = r->hp;
+        r->sap[k] = r->ap;
+        r->sent_hp = r->hp;
+        r->sent_ap = r->ap;
+    }
     g.SendFlags |= RG_SLOT0 << k;
 }
 
@@ -874,6 +894,10 @@ float RG_Send(entity viewer, float changed) {
             WriteShort(MSG_ENTITY, r->sp[i]);
             WriteShort(MSG_ENTITY, r->syaw[i] >= 32768 ? r->syaw[i] - 65536 : r->syaw[i]);
             WriteByte(MSG_ENTITY, r->sfl[i]);
+            if (r->sfl[i] & RTL_FL_WIRE_HEALTH) {
+                WriteShort(MSG_ENTITY, r->shp[i]);
+                WriteShort(MSG_ENTITY, r->sap[i]);
+            }
         }
     }
     if (sf & RG_END)

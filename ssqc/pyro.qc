@@ -637,7 +637,7 @@ void FO_Airblast() = {
     makevectors(self.v_angle);
 
     int count;
-    entity* list = findradius_list(self.origin, PC_PYRO_AIRBLAST_RANGE, count);
+    entity* list = TF_FindRadius(self.origin, PC_PYRO_AIRBLAST_RANGE, count);
 
     for (int i = 0; i < count; i++) {
         entity ent = list[i];

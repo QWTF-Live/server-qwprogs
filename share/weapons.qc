@@ -1015,13 +1015,9 @@ vector Knock_Org(KnockBlast* b, entity targ) {
 #endif
 }
 
-// Use the same engine box gather as T_RadiusDamage/T_RadiusBounce, rather
-// than the centre used for damage falloff. A nonsolid probe lets
-// both VMs query the box at Knock_Org's time without moving the actual player.
-// Keep the engine's range semantics, including differences between engines.
-#ifdef CSQC
-entity*(vector org, float rad, __out int foundcount, int sort=0) findradius_list = #0:findradius_list;
-#endif
+// Use the same box gather as T_RadiusDamage, rather than the centre used for
+// damage falloff. A nonsolid probe lets both VMs query the box at
+// Knock_Org's time without moving the actual player.
 static entity knock_radius_probe;
 
 static float Knock_InRadius(vector src, entity targ, vector at, float radius) {
@@ -1035,7 +1031,7 @@ static float Knock_InRadius(vector src, entity targ, vector at, float radius) {
     setorigin(probe, at - (targ.mins + targ.maxs) * 0.5);
 
     int count;
-    entity* found = findradius_list(src, radius, count);
+    entity* found = TF_FindRadius(src, radius, count);
     float reached = FALSE;
     for (int i = 0; i < count; i++) {
         if (found[i] == probe) {

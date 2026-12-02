@@ -34,7 +34,7 @@ static void ApplyRadius(vector org, float rad,
     int(entity) player_filter_fn, void(entity) player_apply_fn,
     int(entity) other_filter_fn, void(entity) other_apply_fn) {
   int count;
-  entity* ents = findradius_list(org, rad, count);
+  entity* ents = TF_FindRadius(org, rad, count);
   ApplyList(ents, count,
       player_filter_fn, player_apply_fn, other_filter_fn, other_apply_fn);
 }

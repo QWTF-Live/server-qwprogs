@@ -724,7 +724,7 @@ static float Predict_MoveBlockers(entity p) {
     int moves = (int)(p.dimension_move ? p.dimension_move : p.dimension_hit);
     int count;
     // The broad phase measures to each box, approximately: pad it.
-    entity* found = findradius_list(p.origin, reach + 64, count);
+    entity* found = TF_FindRadius(p.origin, reach + 64, count);
     for (int i = 0; i < count; i++) {
         entity e = found[i];
         if (e == p || e.owner == p || p.owner == e)

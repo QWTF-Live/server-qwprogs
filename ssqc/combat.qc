@@ -945,7 +945,7 @@ void (entity inflictor, entity attacker, float damage,
     local vector org;
 
     int count, i;
-    entity* rlist = findradius_list(inflictor.origin, damage + 40, count);
+    entity* rlist = TF_FindRadius(inflictor.origin, damage + 40, count);
 
     for (i = 0; i < count; i ++) {
         entity e = rlist[i];

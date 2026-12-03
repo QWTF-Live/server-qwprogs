@@ -886,7 +886,8 @@ void Race_Init() {
         print(Race_LineForm(c));
     }
     if (race_course < 0) {
-        race_log("race: not started: no raceable course on %s\n", race_map);
+        race_refused = strzone(sprintf("no raceable course on %s", race_map));
+        race_log("race: not started: %s\n", race_refused);
         Race_Refuse();
         return;
     }
@@ -2668,13 +2669,21 @@ float Race_ClientCommand(string cmd, string a1) {
     return FALSE;
 }
 
+// race on but refused: say why in game, not only on the server console.
+static void Race_TellRefused() {
+    if (race_refused != "")
+        sprint(self, PRINT_HIGH, sprintf("Race mode did not start: %s\n", race_refused));
+}
+
 // Spectators see the gold ghost, a racer's or the showcase's (8.4).
 void Race_SpectatorConnect() {
+    Race_TellRefused();
     if (race_mode)
         self.race_see = RG_DefaultSee(self);
 }
 
 void Race_ClientConnect() {
+    Race_TellRefused();
     if (!race_mode)
         return;
     self.race_see = race_view ? RACE_SEE_ALL : RACE_SEE_RACER;   // gold and personal (8.4)

@@ -480,6 +480,7 @@ var fo_menu FO_MENU_ADMIN_MODES = {
         {"2","Pug Mode","","Two timed rounds, attack vs defence. Turns off Quad and Clan mode",FO_MENU_STATE_NORMAL,{localcmd("cmd pugmode\n");},MENU_BORDER_WARNING},
         {"3","Quad Mode","","Play for a set number of rounds, designed for attack vs defence",FO_MENU_STATE_NORMAL,{localcmd("cmd quadmode\n");},MENU_BORDER_WARNING},
         {"4","Duel Mode","","Simplifies 1 on 1 action",FO_MENU_STATE_NORMAL,{localcmd("cmd duelmode\n");},MENU_BORDER_WARNING},
+        {"5","Race Mode","","One racer at a time on a timed course, everyone else spectates",FO_MENU_STATE_NORMAL,{localcmd("cmd racemode\n");},MENU_BORDER_WARNING},
         MenuSpacer,
         {"9","Force Start","","Skip prematch and start the game\nPlease use sparingly",FO_MENU_STATE_NORMAL,{localcmd("cmd forcestart\n");},MENU_BORDER_WARNING},
         {"0","Close Menu","","",FO_MENU_STATE_NORMAL,{Menu_Cancel();},MENU_BUTTON},
@@ -491,6 +492,7 @@ var fo_menu FO_MENU_ADMIN_MODES = {
         FO_MENU_ADMIN_MODES.options[1].value = modeStatus(SERVER_ADMIN.pugmode);
         FO_MENU_ADMIN_MODES.options[2].value = modeStatus(SERVER_ADMIN.quadmode);
         FO_MENU_ADMIN_MODES.options[3].value = modeStatus(SERVER_ADMIN.duelmode);
+        FO_MENU_ADMIN_MODES.options[4].value = modeStatus(SERVER_ADMIN.racemode);
     }
 };
 var fo_menu FO_MENU_ADMIN_SETTINGS = {

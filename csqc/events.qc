@@ -350,11 +350,12 @@ void() CSQC_Parse_Event = {
             SERVER_ADMIN.quadmode = readfloat();
             SERVER_ADMIN.duelmode = readfloat();
             SERVER_ADMIN.pugmode = readfloat();
-            // Pub is "none of the others", so pug counts towards it too.
-            SERVER_ADMIN.pubmode =  (((SERVER_ADMIN.clanmode & 1) || (SERVER_ADMIN.quadmode & 1) || (SERVER_ADMIN.duelmode & 1) || (SERVER_ADMIN.pugmode & 1))?1:0) + 
-                                    (((SERVER_ADMIN.clanmode & 2) || (SERVER_ADMIN.quadmode & 2) || (SERVER_ADMIN.duelmode & 2) || (SERVER_ADMIN.pugmode & 2))?2:0);
-            SERVER_ADMIN.pubmode = 3 - SERVER_ADMIN.pubmode; //Invert
             SERVER_ADMIN.captainmode = readfloat();
+            SERVER_ADMIN.racemode = readfloat();
+            // Pub is "none of the others", so pug counts towards it too.
+            SERVER_ADMIN.pubmode =  (((SERVER_ADMIN.clanmode & 1) || (SERVER_ADMIN.quadmode & 1) || (SERVER_ADMIN.duelmode & 1) || (SERVER_ADMIN.pugmode & 1) || (SERVER_ADMIN.racemode & 1))?1:0) + 
+                                    (((SERVER_ADMIN.clanmode & 2) || (SERVER_ADMIN.quadmode & 2) || (SERVER_ADMIN.duelmode & 2) || (SERVER_ADMIN.pugmode & 2) || (SERVER_ADMIN.racemode & 2))?2:0);
+            SERVER_ADMIN.pubmode = 3 - SERVER_ADMIN.pubmode; //Invert
             break;
         case MSG_CAPTAINS:
             captain1 = readfloat();

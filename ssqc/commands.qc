@@ -74,6 +74,7 @@ void () QuadMode =
     localcmd ("localinfo c on\n");
     localcmd ("localinfo pug off\n");
     localcmd ("localinfo quadmode on\n");
+    localcmd ("localinfo race off\n");
     localcmd ("localinfo duelmode off\n");
     localcmd ("localinfo rounds 2\n");
     localcmd ("timelimit 0\n");
@@ -94,6 +95,7 @@ void () QuadMode =
 void () PugMode =
 {
     localcmd ("localinfo pug on\n");
+    localcmd ("localinfo race off\n");
     localcmd ("localinfo quadmode off\n");
     localcmd ("localinfo clan off\n");
     localcmd ("localinfo c off\n");
@@ -115,6 +117,7 @@ void () ClanMode =
 {
     localcmd("localinfo clan on\n");
     localcmd("localinfo c on\n");
+    localcmd ("localinfo race off\n");
     localcmd ("localinfo pug off\n");
     localcmd ("localinfo rd 0\n"); 
     localcmd ("localinfo votemode 0\n"); 
@@ -132,6 +135,7 @@ void () PubMode =
     localcmd ("localinfo pug off\n");
     localcmd ("localinfo quadmode off\n");
     localcmd ("localinfo duelmode off\n");
+    localcmd ("localinfo race off\n");
     localcmd ("localinfo teamfrags off\n");
     localcmd ("localinfo fullteamscore off\n");
     localcmd ("password none\n");
@@ -147,6 +151,24 @@ void () PubMode =
 	bprint(PRINT_HIGH, "Map Restart needed to take effect!\n");
 }
 
+// fo_racemode.cfg carries the rest; the mode keys are set here too so a host
+// without the file still switches cleanly.
+void () RaceMode =
+{
+    localcmd ("localinfo race on\n");
+    localcmd ("localinfo pug off\n");
+    localcmd ("localinfo quadmode off\n");
+    localcmd ("localinfo clan off\n");
+    localcmd ("localinfo c off\n");
+    localcmd ("localinfo duelmode off\n");
+    localcmd ("localinfo rounds 0\n");
+    localcmd ("localinfo rd 0\n");
+    localcmd ("localinfo votemode 0\n");
+    localcmd ("exec fo_racemode.cfg\n");
+    bprint(PRINT_HIGH, "Race Mode set to on\n");
+    bprint(PRINT_HIGH, "Map Restart needed to take effect!\n");
+};
+
 void () DuelMode =
 {
     localcmd ("localinfo teamfrags off\n");
@@ -155,6 +177,7 @@ void () DuelMode =
     localcmd ("localinfo c on\n");
     localcmd ("localinfo quadmode off\n");
     localcmd ("localinfo duelmode on\n");
+    localcmd ("localinfo race off\n");
     localcmd ("localinfo sf on\n"); // spawnfull, ie spawn fully stocked
     localcmd ("localinfo drd 3.9\n"); // wait before resetting the winner long enough for grens to go off
     localcmd ("localinfo rd 9999\n"); // wait before respawning the loser
@@ -1369,6 +1392,10 @@ float (string raw, string arg1, string arg2, string arg3) ParseCmds = {
             case "duelmode":
                 processedCmd = TRUE;
                 DuelMode();
+                break;
+            case "racemode":
+                processedCmd = TRUE;
+                RaceMode();
                 break;
             case "forcestart":
             case "pug_forcestart":

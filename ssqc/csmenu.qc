@@ -140,7 +140,8 @@ void Update_ServerAdminInfo(entity pl) = {
     local float cm = CF_GetSetting("c", "clan", "off"), 
                 qm = CF_GetSetting("quadmode", "quadmode", "off"), 
                 dm = CF_GetSetting("duelmode", "duelmode", "off"),
-                pm = CF_GetSetting("pug", "pug", "off");
+                pm = CF_GetSetting("pug", "pug", "off"),
+                rm = CF_GetSetting("race", "race", "off");
     WriteByte(MSG_MULTICAST, SVC_CGAMEPACKET); 
     WriteByte(MSG_MULTICAST, MSG_SERVER_ADMIN_INFO);
     WriteByte(MSG_MULTICAST, is_paused || cease_fire);
@@ -156,6 +157,7 @@ void Update_ServerAdminInfo(entity pl) = {
     WriteFloat(MSG_MULTICAST, (duelmode?1:0) + (dm?2:0));
     WriteFloat(MSG_MULTICAST, (pugmode?1:0) + (pm?2:0));
     WriteFloat(MSG_MULTICAST, captainmode);
+    WriteFloat(MSG_MULTICAST, (race_mode?1:0) + (rm?2:0));
     multicast('0 0 0', MULTICAST_ONE_NOSPECS); 
 }
 

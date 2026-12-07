@@ -629,6 +629,41 @@ static void Race_DeriveCap() {
     }
 }
 
+// Spawn to the button blue presses (6.1 press), beside a derived cap with its
+// start, so a cap run that presses it on the way is also a press run (6.7).
+// Only where that button is unambiguous: one pressed by touch and kept to
+// blue, as the security buttons are.
+static void Race_DerivePress() {
+    float cap = -1;
+    for (float c = 0; c < race_ncourses; c++)
+        if (rc_slug[c] == "cap" && rc_derived[c])
+            cap = c;
+    if (cap < 0)
+        return;
+    entity press = world;
+    for (entity b = find(world, classname, "func_button"); b; b = find(b, classname, "func_button")) {
+        if (b.touch != button_touch || b.team_no != 1)
+            continue;
+        if (press)
+            return;
+        press = b;
+    }
+    if (!press)
+        return;
+    float p = Race_NewCourse("press");
+    if (p < 0)
+        return;
+    rc_derived[p] = TRUE;
+    if (rc_name[p]) strunzone(rc_name[p]);
+    rc_name[p] = strzone("Button run");
+    rc_x8[p] = rc_x8[cap];
+    rc_y8[p] = rc_y8[cap];
+    rc_z8[p] = rc_z8[cap];
+    rc_yaw16[p] = rc_yaw16[cap];
+    rc_spot[p] = rc_spot[cap];
+    Race_AddCP(p, 0, RCP_BUTTON, press, "Button");
+}
+
 static entity Race_FindGoal(float pickup, float gn, vector at) {
     for (entity g = nextent(world); g; g = nextent(g)) {
         if (g.classname != (pickup ? "item_tfgoal" : "info_tfgoal"))
@@ -847,6 +882,7 @@ void Race_Init() {
     race_bsp = strzone(Race_BspHash());
     Race_SessionInit();
     Race_DeriveCap();
+    Race_DerivePress();
     Race_LoadCourses();
     race_course = -1;
     for (float c = 0; c < race_ncourses; c++) {

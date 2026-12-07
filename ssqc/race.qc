@@ -1874,6 +1874,19 @@ static void Race_Record(float i, float p, float ms, vector at, float yaw) {
     race_rec_open[i * RGS_PATHS + p] = r + 1;
 }
 
+// A solid stops the move at its face, and what is left of the move slides
+// along it, so the contact is off the line from one sample to the next: a
+// button pressed with the edge of the box ends the command beside it
+// (ff-schtop's, half a unit off the line).  Within a command each axis moves
+// one way, so the contact lies in the box the two samples span; that box is
+// what is tested.  Triggers are touched where a move ends: the line.
+static float Race_SlideTouch(vector from, vector to, vector bmin, vector bmax, float grow) {
+    vector lo = [min(from_x, to_x), min(from_y, to_y), min(from_z, to_z)] + VEC_HULL_MIN;
+    vector hi = [max(from_x, to_x), max(from_y, to_y), max(from_z, to_z)] + VEC_HULL_MAX;
+    return !(lo_x > bmax_x + grow || lo_y > bmax_y + grow || lo_z > bmax_z + grow ||
+             hi_x < bmin_x - grow || hi_y < bmin_y - grow || hi_z < bmin_z - grow);
+}
+
 // The path since the last frame, through each sample between: a chord across
 // frames cuts the corner where the run bounced off a button.  Samples are
 // stored to 1/8 unit, so a solid is met an eighth further out than the move.
@@ -1933,9 +1946,11 @@ static void Race_BodyPath(float p, float ms) {
         if (bmin_x - grow > hi_x || bmin_y - grow > hi_y || bmin_z - grow > hi_z ||
             bmax_x + grow < lo_x || bmax_y + grow < lo_y || bmax_z + grow < lo_z)
             continue;
+        float blocks = (e.solid == SOLID_BSP || e.solid == SOLID_BBOX || e.solid == SOLID_SLIDEBOX);
         for (j = 0; j < n; j++) {
-            if (Race_SweepFraction(from[j], to[j], VEC_HULL_MIN, VEC_HULL_MAX, bmin, bmax,
-                                   grow - 1 + 0.125) >= 0) {
+            if (blocks ?Race_SlideTouch(from[j], to[j], bmin, bmax, grow - 1 + 0.125)
+                      : (Race_SweepFraction(from[j], to[j], VEC_HULL_MIN, VEC_HULL_MAX, bmin, bmax,
+                                            grow - 1 + 0.125) >= 0)) {
                 if (!race_body_rec) {
                     Race_BodyTouch(e, to[j], yaw[j], g.rg_gclass);
                     break;

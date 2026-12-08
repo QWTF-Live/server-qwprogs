@@ -3350,12 +3350,14 @@ static void PlayerPostThinkAlive() {
         CheckPowerups();
         FO_ReloadFrame();
         W_WeaponFrame();
+        FO_AutoReload();
         //TeamFortress_CheckforCheats();
     } else {
         CheckPowerups();
         FO_ReloadFrame();
         ButtonFrame();
         W_WeaponFrame();
+        FO_AutoReload();
         if (self.cheat_check <= time) {
             TeamFortress_CheckTeamCheats();
             self.cheat_check = time + 3;

@@ -655,6 +655,7 @@ float WP_CheckAmmo(FO_WeapInfo* wi) {
 }
 
 void WP_DeactivateBuildingPreview();
+float WP_StopReload(float for_shot);
 
 void WP_ChangeWeapon(Slot slot) {
     // W_ChangeWeaponSlot's refusals: no ammo at all, unless melee -- not
@@ -667,6 +668,9 @@ void WP_ChangeWeapon(Slot slot) {
         return;
     if (IsSameSlot(slot, pstate_pred.current_slot))
         return;
+
+    // W_ChangeWeaponSlot: the reload in progress stops with the weapon.
+    WP_StopReload(FALSE);
 
     pstate_pred.last_slot = pstate_pred.current_slot;
     pstate_pred.current_slot = slot;
@@ -836,12 +840,14 @@ static void HandleButtonThrowgren(float index, float button) {
     }
 }
 
-float WP_ReloadSlot(Slot slot);
+float WP_ReloadSlot(Slot slot, float quiet = FALSE);
 void WP_ReloadNext();
 void WPP_Dump();
 
+// WeaponReady: an interruptible reload holds nothing up.
 float WP_WeaponReady() {
-    const float not_ready_mask = TFSTATE_RELOADING | TFSTATE_NO_WEAPON;
+    float not_ready_mask = ReloadInterrupt() ? TFSTATE_NO_WEAPON :
+                                               (TFSTATE_RELOADING | TFSTATE_NO_WEAPON);
     if (pstate_pred.server_time < pstate_pred.attack_finished)
         return FALSE;
     if (pstate_pred.tfstate & not_ready_mask)
@@ -1543,8 +1549,9 @@ string WP_GetClip() {
     float fired = *WP_ClipFired(slot);
 
     if (WP_IsReloading())
-        still_loading = FO_NumClipStillLoading(wi, pstate_pred.server_time,
-                                               pstate_pred.reload_finished);
+        still_loading = FO_ReloadStillLoading(wi, pstate_pred.server_time,
+                                              pstate_pred.reload_started,
+                                              pstate_pred.reload_finished);
 
     float clip = capacity - fired - still_loading;
     float rem = WP_GetAmmo(wi->ammo_type);
@@ -1564,12 +1571,18 @@ float WP_CanReload(Slot slot, string* msg = __NULL__) {
     if (!wi->needs_reload || WP_IsReloading())
         return FALSE;
 
+    // FO_CanReloadSlotMsg.
+    if (ReloadInterrupt() && !IsSameSlot(slot, CurrentSlot())) {
+        if (msg) *msg = "Only the weapon in hand reloads\n";
+        return FALSE;
+    }
+
     float clip_fired = *WP_ClipFired(slot);
     float ammo_rem = WP_GetAmmo(wi->ammo_type);
     return FO_CanReloadMsg(wi, ammo_rem, clip_fired, msg);
 }
 
-float WP_ReloadSlot(Slot slot) {
+float WP_ReloadSlot(Slot slot, float quiet = FALSE) {
     FO_WeapInfo* wi = SlotWI(slot);
 
     string msg = "";
@@ -1579,14 +1592,16 @@ float WP_ReloadSlot(Slot slot) {
         return FALSE;
     }
 
-    if (IsEffectFrame())
+    if (IsEffectFrame() && !quiet)
         csqc_print(strcat("Reloading ", FO_GetWeapName(wi->weapon), "...\n"));
 
     // FO_ReloadSlot sets the cooldown here too.  Without it a reload shorter
     // than both the round trip and the attack time -- one shotgun shell, two
     // for the super shotgun, a cannon shell -- ended with the client firing a
-    // shot the server's cooldown still refused.
-    Attack_Finished(wi->attack_time);
+    // shot the server's cooldown still refused.  Neither does when firing
+    // ends the reload.
+    if (!ReloadInterrupt())
+        Attack_Finished(wi->attack_time);
 
     pstate_pred.tfstate |= TFSTATE_RELOADING;
     float amt = min(*WP_ClipFired(slot), WP_GetAmmo(wi->ammo_type));
@@ -1618,9 +1633,96 @@ void WP_CheckReloadFinished() {
     if (WP_IsReloading() && pstate_pred.reload_finished && pstate_pred.server_time >= pstate_pred.reload_finished) {
         pstate_pred.tfstate &= ~TFSTATE_RELOADING;
 
-        if (IsEffectFrame())
+        if (IsEffectFrame() && !ReloadInterrupt())
             csqc_print("Finished reloading\n");
     }
+}
+
+// What the reload in progress has still to load, of the current weapon.
+static float WP_ReloadStillLoading(FO_WeapInfo* wi) {
+    return FO_ReloadStillLoading(wi, pstate_pred.server_time,
+                                 pstate_pred.reload_started,
+                                 pstate_pred.reload_finished);
+}
+
+// FO_StopReload (share/weapons.qc): end an interruptible reload, handing back
+// what had not loaded; with `for_shot`, only when a shot has.
+float WP_StopReload(float for_shot) {
+    if (!WP_IsReloading() || !ReloadInterrupt())
+        return FALSE;
+
+    Slot slot = CurrentSlot();
+    FO_WeapInfo* wi = SlotWI(slot);
+
+    if (wi->needs_reload) {
+        float still = WP_ReloadStillLoading(wi);
+        float* fired = WP_ClipFired(slot);
+        if (for_shot && wi->clip_size - *fired - still < wi->ammo_per_shot)
+            return FALSE;
+        *fired = min(*fired + still, wi->clip_size);
+    }
+
+    pstate_pred.tfstate &= ~TFSTATE_RELOADING;
+    return TRUE;
+}
+
+// FO_AutoReload: reload the weapon in hand once its shot is done and the
+// attack let go.
+void WP_AutoReload() {
+    Slot slot = CurrentSlot();
+    if (!ReloadInterrupt() || (input_buttons & BUTTON_ATTACK) || IsSlotNull(slot))
+        return;
+    if (pstate_pred.tfstate & (TFSTATE_RELOADING | TFSTATE_NO_WEAPON |
+                               TFSTATE_AC_MASK | TFSTATE_AIMING))
+        return;
+    if (pstate_pred.server_time < pstate_pred.attack_finished)
+        return;
+
+    FO_WeapInfo* wi = SlotWI(slot);
+    if (wi->needs_reload && WP_CanReload(slot))
+        WP_ReloadSlot(slot, TRUE);
+}
+
+// Interruptible: whether the clip as it stands holds a shot, so firing would
+// end the reload.
+float WP_ReloadCanFire() {
+    if (!WP_IsReloading() || !ReloadInterrupt())
+        return FALSE;
+
+    Slot slot = CurrentSlot();
+    FO_WeapInfo* wi = SlotWI(slot);
+    if (!wi->needs_reload)
+        return TRUE;
+
+    return wi->clip_size - *WP_ClipFired(slot) - WP_ReloadStillLoading(wi) >=
+           wi->ammo_per_shot;
+}
+
+// The j-th load counted back from the reload's end (FO_NumClipStillLoading
+// loads in whole shots from there): where it falls on the reload bar when it
+// makes another shot firable, 0 when it does not (a lone shell for the super
+// shotgun), and -1 past the reload's start.
+float WP_ReloadNotch(float j) {
+    if (!WP_IsReloading())
+        return -1;
+
+    Slot slot = CurrentSlot();
+    FO_WeapInfo* wi = SlotWI(slot);
+    float span = pstate_pred.reload_finished - pstate_pred.reload_started;
+    if (!wi->needs_reload || span <= 0)
+        return -1;
+
+    float aps = wi->ammo_per_shot;
+    float at = 1 - j * (aps / wi->clip_size) * wi->full_reload_time / span;
+    if (at <= 0.001)
+        return -1;
+
+    float amount = rint(span * wi->clip_size / wi->full_reload_time);
+    float empty = wi->clip_size - *WP_ClipFired(slot);
+    if (floor((empty - min(j * aps, amount)) / aps) >
+        floor((empty - min((j + 1) * aps, amount)) / aps))
+        return at;
+    return 0;
 }
 
 #define eprintf(...) if (IsEffectFrame()) printf(__VA_ARGS__)
@@ -1646,7 +1748,7 @@ float WP_ReloadIfNeeded(Slot slot) {
     FO_WeapInfo* wi = SlotWI(slot);
 
     if (*WP_ClipFired(slot) >= wi->clip_size)
-        return WP_ReloadSlot(slot);
+        return WP_ReloadSlot(slot, ReloadInterrupt());  // FO_CheckForReload
 
     return FALSE;
 }
@@ -1777,6 +1879,8 @@ void WP_Frame() {
 
     if (is_attack)
         WP_Attack();
+
+    WP_AutoReload();
 
     // A latched throw is released after the weapon frame, as FO_ReleaseLatched
     // runs after PlayerPostThinkAlive: the two draw on PRNG_WEAP in that order.
@@ -2493,6 +2597,11 @@ void WP_Attack() {
     if (getstatf(STAT_NOFIRE))
         return;
 
+    // W_Attack: a loaded shot ends an interruptible reload; an empty clip
+    // does nothing.
+    if (WP_IsReloading() && !WP_StopReload(TRUE))
+        return;
+
     FO_WeapInfo* wi = WP_CurrentWeapon();
 
     if (wi->predict_type == NO_PREDICT)
@@ -2769,7 +2878,8 @@ void WP_UpdateViewModel() {
     }
 
     float alph;
-    if (pstate_pred.tfstate & TFSTATE_RELOADING) {
+    // Interruptible, a reload that can fire leaves the weapon as it is.
+    if (pstate_pred.tfstate & TFSTATE_RELOADING && !WP_ReloadCanFire()) {
         alph = CVARF(fo_reloadalpha);
     } else {
         alph = CVARF(r_drawviewmodel);

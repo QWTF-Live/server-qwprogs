@@ -416,12 +416,16 @@ enumflags {
     // The server's scoutdash rule is off (scout.qc): the client predicted the
     // dash it then refused, again on every press.
     NBF_NO_SCOUT_DASH,
+    // localinfo reload_interrupt: a weapon reloads whenever it is idle, and
+    // firing stops the reload to shoot what it has loaded (share/weapons.qc).
+    NBF_RELOAD_INTERRUPT,
 };
 
 string NBF_DESC[] = {
     "Reworked conc speed cap",
     "No conc speed cap",
     "No scout dash",
+    "Interruptible reloads",
 };
 
 enumflags {

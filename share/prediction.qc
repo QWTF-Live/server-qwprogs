@@ -1920,9 +1920,11 @@ static void TflCheckConfigUpdate() {
         update = TRUE;
     }
 
-    float nbf = tf_config.new_balance_flags & ~NBF_NO_SCOUT_DASH;
+    float nbf = tf_config.new_balance_flags & ~(NBF_NO_SCOUT_DASH | NBF_RELOAD_INTERRUPT);
     if (!scoutdash)
         nbf |= NBF_NO_SCOUT_DASH;
+    if (CF_GetSetting("ri", "reload_interrupt", "off"))
+        nbf |= NBF_RELOAD_INTERRUPT;
     if (nbf != tf_config.new_balance_flags) {
         tf_config.new_balance_flags = nbf;
         update = TRUE;

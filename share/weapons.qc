@@ -523,6 +523,24 @@ float FO_CanReloadMsg(FO_WeapInfo* wi, int ammo_remaining, int clip_fired,
     return FALSE;  // msg filled in above.
 }
 
+// Interruptible reloads (localinfo reload_interrupt).  The reload credits the
+// whole clip when it starts, as ever, and what is still loading is shown
+// against it; firing a loaded shot ends the reload and gives back to the clip
+// only what had not loaded.  A weapon reloads whenever it is idle, the weapon
+// in hand only, so the reload in progress is always the current slot's.
+float ReloadInterrupt() {
+    return tf_config.new_balance_flags & NBF_RELOAD_INTERRUPT;
+}
+
+// What a reload started at `started` has still to load at `now`.  At most the
+// reload's own amount: FO_NumClipStillLoading counts whole shots, and a reload
+// of an odd shell for the super shotgun is half of one.
+float FO_ReloadStillLoading(FO_WeapInfo* wi, float now, float started,
+                            float finished) {
+    float amount = rint((finished - started) * wi->clip_size / wi->full_reload_time);
+    return max(0, min(FO_NumClipStillLoading(wi, now, finished), amount));
+}
+
 float self_class();
 Slot self_current_slot();
 float* self_clip_fired(Slot slot);
@@ -597,7 +615,9 @@ void FO_ReloadFrame() {
     if (self.reload_finished && (time >= self.reload_finished)) {
         self.tfstate &= ~TFSTATE_RELOADING;
         W_UpdateCurrentWeapon(self);
-        sprint_pred(self, PRINT_HIGH, "Finished reloading\n");
+        // Interruptible, a reload follows every burst; the bar says when.
+        if (!ReloadInterrupt())
+            sprint_pred(self, PRINT_HIGH, "Finished reloading\n");
 
         return;
     }
@@ -606,14 +626,22 @@ void FO_ReloadFrame() {
         return;
 }
 
+float FO_CanReloadSlotMsg(Slot slot, FO_WeapState* ws, string* msg = __NULL__) {
+    if (ReloadInterrupt() && !IsSameSlot(slot, self.current_slot)) {
+        if (msg) *msg = "Only the weapon in hand reloads\n";
+        return FALSE;
+    }
+    return FO_CanReloadMsg(ws->wi, *ws->ammo_remaining, *ws->clip_fired, msg);
+}
+
 float FO_CanReload(Slot slot) {
     FO_WeapState ws;
     FO_FillWeapState(self, slot, &ws);
 
-    return FO_CanReloadMsg(ws->wi, *ws->ammo_remaining, *ws->clip_fired);
+    return FO_CanReloadSlotMsg(slot, &ws);
 }
 
-void FO_ReloadSlot(Slot slot, float force) {
+void FO_ReloadSlot(Slot slot, float force, float quiet = FALSE) {
     if (self.tfstate & TFSTATE_RELOADING || IsSlotNull(slot))
         return;
 
@@ -625,15 +653,18 @@ void FO_ReloadSlot(Slot slot, float force) {
         return;
 
     string msg;
-    if (!FO_CanReloadMsg(wi, *ws->ammo_remaining, *ws->clip_fired, &msg)) {
+    if (!FO_CanReloadSlotMsg(slot, &ws, &msg)) {
         sprint_pred(self, PRINT_HIGH, msg);
         return;
     }
 
-    sprint_pred(self, PRINT_HIGH,
-           strcat("Reloading ", FO_GetWeapName(ws->weapon), "...\n"));
+    if (!quiet)
+        sprint_pred(self, PRINT_HIGH,
+               strcat("Reloading ", FO_GetWeapName(ws->weapon), "...\n"));
 
-    Attack_Finished(wi->attack_time);  // Carried.. but not sure it's necessary.
+    // Not when firing ends the reload: it would hold the shot that does.
+    if (!ReloadInterrupt())
+        Attack_Finished(wi->attack_time);  // Carried.. but not sure it's necessary.
 
     self.tfstate |= TFSTATE_RELOADING;
 
@@ -649,6 +680,48 @@ void FO_ReloadSlot(Slot slot, float force) {
     self.reload_finished = time + reload_duration;
 }
 
+// Interruptible reloads: end the reload in progress, handing back to the clip
+// what it had not loaded yet.  With `for_shot`, only when a shot has loaded
+// (the clip as it stands now holds one), and the reload goes on otherwise.
+// Mirrored by WP_StopReload (csqc/weapon_predict.qc).
+float FO_StopReload(float for_shot) {
+    if (!(self.tfstate & TFSTATE_RELOADING) || !ReloadInterrupt())
+        return FALSE;
+
+    FO_WeapState ws;
+    FO_FillCurrentWeapState(&ws);
+    FO_WeapInfo* wi = ws->wi;
+
+    if (wi->needs_reload) {
+        float still = FO_ReloadStillLoading(wi, time, self.reload_started,
+                                            self.reload_finished);
+        if (for_shot && wi->clip_size - *ws->clip_fired - still < wi->ammo_per_shot)
+            return FALSE;
+        *ws->clip_fired = min(*ws->clip_fired + still, wi->clip_size);
+    }
+
+    self.tfstate &= ~TFSTATE_RELOADING;
+    return TRUE;
+}
+
+// Interruptible reloads: once the weapon in hand has finished its shot and
+// the attack is let go, reload whatever it has fired.  After the weapon frame,
+// as WP_AutoReload is after the client's.
+void FO_AutoReload() {
+    if (!ReloadInterrupt() || self.button0 || IsSlotNull(self.current_slot))
+        return;
+    if (self.tfstate & (TFSTATE_RELOADING | TFSTATE_NO_WEAPON | TFSTATE_AC_MASK |
+                        TFSTATE_AIMING))
+        return;
+    if (time < self.attack_finished)
+        return;
+
+    FO_WeapState ws;
+    FO_FillCurrentWeapState(&ws);
+    if ((ws->wi)->needs_reload && FO_CanReloadSlotMsg(self.current_slot, &ws))
+        FO_ReloadSlot(self.current_slot, FALSE, TRUE);
+}
+
 float FO_CheckForReload() {
     FO_WeapState ws;
     FO_FillCurrentWeapState(&ws);
@@ -656,7 +729,8 @@ float FO_CheckForReload() {
 
     if (wi->needs_reload && *ws->clip_fired >= wi->clip_size &&
         *ws->ammo_remaining >= wi->ammo_per_shot) {
-        FO_ReloadSlot(self.current_slot, TRUE);
+        // Interruptible, firing through the reload forces one per shot.
+        FO_ReloadSlot(self.current_slot, TRUE, ReloadInterrupt());
         return TRUE;
     } else {
         return FALSE;

@@ -2091,7 +2091,10 @@ void W_UpdateWeaponModel(entity pl) {
     FO_FillWeapState(pl, pl.current_slot, &ws);
     FO_WeapInfo* wi = ws.wi;
 
-    if (pl.tfstate & (TFSTATE_RELOADING | TFSTATE_NO_WEAPON) == 0)
+    // Interruptible, the weapon reloads after every shot and can still fire.
+    float hidden = ReloadInterrupt() ? TFSTATE_NO_WEAPON :
+                                       (TFSTATE_RELOADING | TFSTATE_NO_WEAPON);
+    if (pl.tfstate & hidden == 0)
         pl.weaponmodel = (wi->models)->model;
     else
         pl.weaponmodel = "";
@@ -2170,11 +2173,14 @@ void () W_Attack = {
     if (self.has_disconnected == TRUE)
         return;
 
-    if (self.tfstate & TFSTATE_RELOADING ||
-        self.tfstate & TFSTATE_NO_WEAPON)
+    if (self.tfstate & TFSTATE_NO_WEAPON)
         return;
 
     if (no_fire_mode)
+        return;
+
+    // Interruptible, a loaded shot ends the reload; an empty clip does nothing.
+    if (self.tfstate & TFSTATE_RELOADING && !FO_StopReload(TRUE))
         return;
 
     // Out of ammo?
@@ -2303,9 +2309,11 @@ void () W_Attack = {
         LogEventAttack(self);
 };
 
+// An interruptible reload holds nothing up: W_Attack fires through it.
 float WeaponReady() {
-    if (time >= self.attack_finished &&
-        !(self.tfstate & (TFSTATE_RELOADING | TFSTATE_NO_WEAPON)))
+    float not_ready = ReloadInterrupt() ? TFSTATE_NO_WEAPON :
+                                          (TFSTATE_RELOADING | TFSTATE_NO_WEAPON);
+    if (time >= self.attack_finished && !(self.tfstate & not_ready))
         return TRUE;
 
     return FALSE;
@@ -2425,6 +2433,9 @@ void W_ChangeWeaponSlot(Slot slot) {
 
     if (IsSameSlot(slot, self.current_slot))
         return;
+
+    // The reload in progress is the weapon in hand's: it stops with it.
+    FO_StopReload(FALSE);
 
     self.last_slot = self.current_slot;
     self.current_slot = slot;

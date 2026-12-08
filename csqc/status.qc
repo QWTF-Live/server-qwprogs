@@ -1250,8 +1250,23 @@ void drawReloadProgress(PanelID panelid, string text) {
     vector progress = fillsize;
     progress.x *= per;
 
+    // Interruptible reloads: light green while firing would shoot a loaded
+    // shot, and a notch where each shot loads -- not for the assault cannon,
+    // whose shells each fire as they load.
     position += '1 1 0';
-    HRC_drawfill(position, progress - '1 2 0', '0.9 0.9 0.9');
+    HRC_drawfill(position, progress - '1 2 0',
+                 WP_ReloadCanFire() ? '0.6 1 0.6' : '0.9 0.9 0.9');
+    FO_WeapInfo* wi = WP_CurrentWeapon();
+    if (ReloadInterrupt() && wi->weapon != WEAP_ASSAULT_CANNON) {
+        float at;
+        for (float j = 1; (at = WP_ReloadNotch(j)) >= 0; j++) {
+            if (!at)
+                continue;
+            vector notch = position;
+            notch.x += at * fillsize.x - 1;
+            HRC_drawfill(notch, [1, fillsize.y - 2], '0.25 0.25 0.25');
+        }
+    }
     const string text = "Reloading";
     const vector fontsize = '8 8 0';
     position.x += (fillsize.x - stringwidth(text, 0, fontsize)) / 2;

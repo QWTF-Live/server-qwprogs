@@ -1148,19 +1148,39 @@ void (float show) FO_Show_Scores = {
 
 struct SpeedBarColors {
     float max_speed;
-    float frac;
+    float end;
     vector color;
 };
 
-const float SPEEDBAR_MAX = 3000;
 static SpeedBarColors speedbar_colors[] = {
-    { 300, 0.40,       '0.6 0.2 0.2'},
-    { 400, 0.10,       '0.7 0.2 0.2'},
-    { 500, 0.25,       '0.7 0.4 0.2'},
-    { 750, 0.1225,     '0.7 0.7 0.3'},
-    {1000, 0.1225,     '0.1 0.5 0.1'},
-    {SPEEDBAR_MAX, 1,  '0.1 0.7 0.1'},
+    { 300, 0.29, '0.89 0.44 0.28'},
+    { 400, 0.42, '0.98 0.65 0.33'},
+    { 500, 0.55, '0.97 0.81 0.44'},
+    { 750, 0.68, '0.43 0.78 0.75'},
+    {1000, 0.81, '0.38 0.78 0.56'},
+    {3000, 1.00, '0.61 0.88 0.56'},
 };
+
+static const vector HUD_METER_BG = '0.035 0.047 0.059';
+static const vector HUD_METER_TRACK = '0.11 0.14 0.17';
+
+static float Hud_MeterFrame(vector pos, vector size) {
+    float inset = 0.1 * min(size.x, size.y);
+    vector pad = [inset, inset];
+    HRC_drawfill(pos, size, '0.34 0.38 0.42', 0.88);
+    HRC_drawfill(pos + pad, size - 2 * pad, HUD_METER_BG, 0.97);
+    return inset;
+}
+
+static void Hud_MeterText(vector pos, vector size, string label, float height_fraction) {
+    float glyph = size.y * height_fraction;
+    vector font = [glyph, glyph];
+    float width = stringwidth(label, 0, font);
+    float fit = min(1, size.x * 0.88 / max(1, width));
+    font *= fit;
+    vector center = [(size.x - width * fit) * 0.5, (size.y - font.y) * 0.5];
+    HRC_drawstring(pos + center, label, font, '1 0.99 0.96');
+}
 
 static float PlanarSpeed() {
     float ghost = Race_ViewSpeed();   // the view follows a race ghost
@@ -1171,63 +1191,64 @@ static float PlanarSpeed() {
     return vlen(pvel);
 }
 
+float Hud_UsesNativeWidgets() {
+    static float checked, supported;
+    if (!checked) {
+        supported = checkextension("TFCLIENT_0.1.1");
+        checked = TRUE;
+    }
+    return supported && !fo_hud_editor;
+}
+
 void drawSpeedBar(PanelID panelid, string text) {
     FO_Hud_Panel* panel = getHudPanel(HUDP_SPEEDBAR);
     vector fillsize = panel.FillSize * panel.Scale;
-    float alpha = fo_hud_editor ? 0.2:0.9;
     vector position = getPanelPosition(panel);
 
-    if (hud_panel(panel->id, position, fillsize, alpha, panel.Display)) {
-        // click event
+    if (fo_hud_editor) {
+        hud_panel(panel->id, position, fillsize, 0.2, panel.Display);
+        return;
     }
 
-    if (fo_hud_editor)
+    float speed = PlanarSpeed();
+    if (Hud_UsesNativeWidgets()) {
+        tfclient_drawspeedbar(position, fillsize, speed);
         return;
+    }
 
-    HRC_drawfill(position, fillsize, '0.5 0.5 0.5');
+    float inset = Hud_MeterFrame(position, fillsize);
+    vector pad = [inset, inset];
+    position += pad;
+    fillsize -= 2 * pad;
+    float readout = min(fillsize.y * 4.4, fillsize.x * 0.4);
+    Hud_MeterText(position, [readout, fillsize.y], ftos((int)speed), 0.82);
 
-    position += '1 1 0';
-    fillsize -= '1 2 0';
-    float frac_start, frac_end = 1;
+    float gap = fillsize.y * 0.12;
+    vector track = position + [readout, gap];
+    vector tracksize = [fillsize.x - readout, fillsize.y - 2 * gap];
+    HRC_drawfill(track, tracksize, HUD_METER_TRACK);
 
-    float tspeed = PlanarSpeed();
-    float rspeed = min(tspeed, SPEEDBAR_MAX);
-
-    float last_max = 0;
+    float start = 0, lower = 0;
     for (int i = 0; i < speedbar_colors.length; i++) {
         SpeedBarColors* cur = &speedbar_colors[i];
-
-        if (frac_end > 0.99) {
-            frac_start = 0;
-            frac_end = cur.frac;
-        } else {
-            frac_start = frac_end;
-            frac_end = min(frac_start + cur.frac, 1);
-        }
-
-        float pos;
-        if (rspeed > cur.max_speed) {
-            pos = frac_end;
-            // When we know we're going to wrap, fill the prior color.
-            if (frac_end > 0.99)
-                frac_start = 0;
-        } else {
-            pos = (rspeed - last_max) / (cur.max_speed - last_max) *
-                  (frac_end - frac_start) + frac_start;
-        }
-
-        vector start = position, fill = fillsize;
-        start.x += frac_start * fill.x;
-        fill.x *= pos - frac_start;
-        HRC_drawfill(start, fill, cur.color);
-
-        last_max = cur.max_speed;
-        if (rspeed < last_max)
+        float fraction = min(1, max(0, (speed - lower) / (cur.max_speed - lower)));
+        if (fraction > 0)
+            HRC_drawfill(track + [tracksize.x * start, 0],
+                         [tracksize.x * (cur.end - start) * fraction, tracksize.y], cur.color);
+        if (fraction < 1)
             break;
+        start = cur.end;
+        lower = cur.max_speed;
     }
-
-    HRC_drawstring(position + '3 0 0', ftos((int)tspeed), '9 9 0', '1 1 1');
+    float separator = min(fillsize.y * 0.14, tracksize.x * 0.045);
+    for (int i = 0; i < speedbar_colors.length - 1; i++) {
+        float offset = tracksize.x * speedbar_colors[i].end - separator * 0.5;
+        HRC_drawfill(track + [offset, 0], [separator, tracksize.y], HUD_METER_BG);
+    }
 }
+
+// Reserve the remaining cached draws for the frame, label, track and fill.
+static const int HUD_RELOAD_NOTCH_LIMIT = kDrawCacheSize - 5;
 
 void drawReloadProgress(PanelID panelid, string text) {
     FO_Hud_Panel* panel = getHudPanel(HUDP_RELOADPROGRESS);
@@ -1246,31 +1267,49 @@ void drawReloadProgress(PanelID panelid, string text) {
     if (per == 1)
         return;
 
-    HRC_drawfill(position, fillsize, '0.5 0.5 0.5');
-    vector progress = fillsize;
-    progress.x *= per;
-
-    // Interruptible reloads: light green while firing would shoot a loaded
-    // shot, and a notch where each shot loads -- not for the assault cannon,
-    // whose shells each fire as they load.
-    position += '1 1 0';
-    HRC_drawfill(position, progress - '1 2 0',
-                 WP_ReloadCanFire() ? '0.6 1 0.6' : '0.9 0.9 0.9');
-    FO_WeapInfo* wi = WP_CurrentWeapon();
-    if (ReloadInterrupt() && wi->weapon != WEAP_ASSAULT_CANNON) {
+    float interruptible = ReloadInterrupt();
+    float readiness = interruptible ? (WP_ReloadCanFire() ? 1 : -1) : 0;
+    float notches[HUD_RELOAD_NOTCH_LIMIT];
+    int count = 0;
+    if (interruptible && WP_CurrentWeapon()->weapon != WEAP_ASSAULT_CANNON) {
         float at;
-        for (float j = 1; (at = WP_ReloadNotch(j)) >= 0; j++) {
-            if (!at)
-                continue;
-            vector notch = position;
-            notch.x += at * fillsize.x - 1;
-            HRC_drawfill(notch, [1, fillsize.y - 2], '0.25 0.25 0.25');
+        for (float j = 1; j <= notches.length && (at = WP_ReloadNotch(j)) >= 0; j++) {
+            if (at > 0)
+                notches[count++] = at;
         }
     }
-    const string text = "Reloading";
-    const vector fontsize = '8 8 0';
-    position.x += (fillsize.x - stringwidth(text, 0, fontsize)) / 2;
-    HRC_drawstring(position, text, fontsize, '1 0.4 0.4');
+
+    if (Hud_UsesNativeWidgets()) {
+        tfclient_drawreloadprogress(position, fillsize, per, readiness, &notches[0], (float)count);
+        return;
+    }
+
+    float inset = Hud_MeterFrame(position, fillsize);
+    vector pad = [inset, inset];
+    position += pad;
+    fillsize -= 2 * pad;
+    float label_height = fillsize.y * 0.58;
+    Hud_MeterText(position, [fillsize.x, label_height], "RELOADING", 0.59);
+
+    float track_top = label_height + fillsize.y * 0.1;
+    vector track = position + [0, track_top];
+    vector tracksize = [fillsize.x, fillsize.y - track_top];
+    HRC_drawfill(track, tracksize, HUD_METER_TRACK);
+    // Red while an interruptible reload has no shot loaded; otherwise neutral.
+    vector color = readiness < 0 ? '0.98 0.36 0.30' : '0.72 0.79 0.84';
+    float progress = min(1, max(0, per));
+    if (progress > 0)
+        HRC_drawfill(track, [tracksize.x * progress, tracksize.y], color);
+    // Each shot's tick stands proud of the track and turns gold once that shot
+    // has loaded; one draw each, as the panel's cache has room for no more.
+    float marker = max(3, rint(tracksize.y * 0.6));
+    float proud = max(1, rint(tracksize.y * 0.25));
+    for (int i = 0; i < count; i++) {
+        float at = notches[i];
+        float offset = rint(min(tracksize.x - marker, max(0, tracksize.x * at - marker * 0.5)));
+        HRC_drawfill(track + [offset, -proud], [marker, tracksize.y + 2 * proud],
+                     at <= progress ? '1 0.78 0.36' : '0.54 0.60 0.65');
+    }
 }
 
 string getPingPanelText();
@@ -1287,7 +1326,7 @@ var FO_Hud_Panel Hud_Panels[] = {
     {HUDP_MENU, "menu", "Menu",                       '10 110',  '300 200',1,0,1,0,1, drawSimplePanel, {return "";}},
     {HUDP_MENU_HINT, "menuhint", FO_HUD_MENU_HINT_NAME,    '100 300', '300 24', 1,0,1,0,1, drawTextPanel, {return SBAR.Hint;}},
     {HUDP_CLIPSIZE, "clipsize", FO_HUD_CLIPSIZE_NAME,     '464 455', '26 26',  0.75,0,1,0,0, drawClipSize, { return WP_GetClip(); }},
-    {HUDP_RELOADPROGRESS, "reload_progress", "Reload Progress",  '0 0',  '100 10', 1,1,1,0,0, drawReloadProgress, {return "";}, 0, HUD_SNAP_CENTER},
+    {HUDP_RELOADPROGRESS, "reload_progress", "Reload Progress",  '0 0',  '112 18', 1,1,1,0,0, drawReloadProgress, {return "";}, 0, HUD_SNAP_CENTER},
     {HUDP_FRAGSTREAK, "fragstreak", FO_HUD_FRAGSTREAK_NAME, '10 50',   '26 26',  1,0,1,0,0, drawFragStreakPanel, {return ftos(SBAR.FragStreak);}},
     {HUDP_CAPS, "caps", FO_HUD_CAPS_NAME,             '10 80',   '26 26',  1,0,1,0,0, drawCapsPanel, {return ftos(SBAR.Caps);}},
     {HUDP_GREN1, "gren1", FO_HUD_GREN1_NAME,           '10 110',  '26 26',  1,0,1,0,0, drawGren1Panel, {return ftos(WP_GrenCount(1));}},
@@ -1328,7 +1367,7 @@ var FO_Hud_Panel Hud_Panels[] = {
     {HUDP_GUN7, "gun7", "Rocket Launcher",            '-4 -70',  '36 24',  0.8,1.4,1,0,0, drawInvIconPanel, {return getGunIcon(IT_ROCKET_LAUNCHER);}, 0, 36},
     {HUDP_GUN8, "gun8", "Lighning Gun",               '-4 -50',  '36 24',  0.8,1.4,1,0,0, drawInvIconPanel, {return getGunIcon(IT_LIGHTNING);}, 0, 36},
     {HUDP_SPEED, "speed", "Speed",                     '4 15',    '26 26',  1,1.4,0,0,0, drawTextPanel, {return CVARF(tf_fte_hud) ? ftos((int)PlanarSpeed()) : "";}, 0, 4},
-    {HUDP_SPEEDBAR, "speedbar", "Speed Bar",           '4 30',    '150 10',  1,1.4,0,0,0, drawSpeedBar, {return "";}, 0, 4},
+    {HUDP_SPEEDBAR, "speedbar", "Speed Bar",           '4 30',    '176 14',  1,1.4,0,0,0, drawSpeedBar, {return "";}, 0, 4},
     {HUDP_PING, "ping", "Ping",           '4 15',    '120 12',  1,1.4,0,0,0, drawTextPanel, getPingPanelText, 0, HUD_SNAP_TOP_RIGHT},
     {HUDP_DISPCAM, "dispcam", "DispCam",    '10 50',   '150 84', 1,   0,1,0,1, drawSimplePanel, {return "";}, 1},
     {HUDP_RACETIMER, "racetimer", "Race Clock", '0 28',  '220 64', 1,1,1,0,0, drawRaceClock, {return "";}, 0, HUD_SNAP_TOP_CENTER},

@@ -7,6 +7,13 @@ float input_servertime;
 float rj_cmd_trace_until_seq;
 float rj_last_input_frame;
 
+// Native HUD widgets of our own client: call only if
+// checkextension("TFCLIENT_0.1.1") succeeds.  Reload readiness is 0 for an
+// ordinary reload, -1 while no shot is loaded, +1 once one is; the client
+// takes up to 16 notches.
+void(vector position, vector size, float speed) tfclient_drawspeedbar = #0:tfclient_drawspeedbar;
+void(vector position, vector size, float progress, optional float readiness, optional float* notches, optional float count) tfclient_drawreloadprogress = #0:tfclient_drawreloadprogress;
+
 #include "../share/defs.h"
 
 #define DEFCVAR_FLOAT(n,d) var float autocvar_##n = d;

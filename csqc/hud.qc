@@ -1167,6 +1167,18 @@ static void Hud_RedrawCachedPanel(FO_Hud_Panel* panel, float width, float height
     sui_end();
 }
 
+static float Hud_ShouldCachePanel(FO_Hud_Panel* panel, float native_widgets) {
+    return panel.Display &&
+        !(native_widgets && (panel.id == HUDP_SPEEDBAR || panel.id == HUDP_RELOADPROGRESS));
+}
+
+static void Hud_DrawNativeWidgets() {
+    if (getHudPanel(HUDP_SPEEDBAR)->Display)
+        drawSpeedBar(HUDP_SPEEDBAR, "");
+    if (getHudPanel(HUDP_RELOADPROGRESS)->Display)
+        drawReloadProgress(HUDP_RELOADPROGRESS, "");
+}
+
 void Hud_UpdateView(float width, float height, float menushown) {
     float resized = ScreenSize.x != width || ScreenSize.y != height;
     ScreenSize = [width, height, menushown];
@@ -1194,15 +1206,18 @@ void Hud_UpdateView(float width, float height, float menushown) {
     if (!hud_render_cache.enabled)
         return;
 
+    float native_widgets = Hud_UsesNativeWidgets();
     if (resized) {
         for (float i = HUDP_FIRST; i <= HUDP_LAST; i++) {
             FO_Hud_Panel* panel = getHudPanel(i);
-            if (panel.Display) {
+            if (Hud_ShouldCachePanel(panel, native_widgets)) {
                 Hud_RedrawCachedPanel(panel, width, height);
                 incremental_hud.last_draw[i - HUDP_FIRST] = time;
             }
         }
         HRC_Render();
+        if (native_widgets)
+            Hud_DrawNativeWidgets();
         Race_DrawPanels(width, height);
         return;
     }
@@ -1220,16 +1235,17 @@ void Hud_UpdateView(float width, float height, float menushown) {
         last_showingscores = showingscores;
     }
 
-    // Skip any not-displayed elements.
+    // Native widgets use this view's values and never enter the cache.
     float i = 0, idx = incremental_hud.idx;
-    while (!getHudPanel(HUDP_FIRST + idx)->Display &&
-            i < HUDP_COUNT) { i++; idx = (idx + 1) % HUDP_COUNT;
+    while (i < HUDP_COUNT && !Hud_ShouldCachePanel(getHudPanel(HUDP_FIRST + idx), native_widgets)) {
+        i++;
+        idx = (idx + 1) % HUDP_COUNT;
     }
     incremental_hud.idx = idx;
 
     PanelID id = idx + HUDP_FIRST;
     // Time ordered and oldest.
-    if (time >= incremental_hud.last_draw[idx] + HRC_fps_time()) {
+    if (i < HUDP_COUNT && time >= incremental_hud.last_draw[idx] + HRC_fps_time()) {
         Hud_RedrawCachedPanel(getHudPanel(id), width, height);
 
         incremental_hud.last_draw[idx] = time;
@@ -1249,5 +1265,7 @@ void Hud_UpdateView(float width, float height, float menushown) {
         Hud_RedrawCachedPanel(cpp, width, height);
 
     HRC_Render();
+    if (native_widgets)
+        Hud_DrawNativeWidgets();
     Race_DrawPanels(width, height);
 }

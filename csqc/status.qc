@@ -448,8 +448,9 @@ void(PanelID panelid, string text) drawRaceClock = {
 void(PanelID panelid, string text) drawMOTDPanel = {
     FO_Hud_Panel* panel = getHudPanel(panelid);
     
-    // No need to render MOTD once expired.
-    if (time > motd_expiry && panel->Display)
+    // No need to render MOTD once expired, nor in the web viewer, whose
+    // spectator is sent it on joining and has no team to clear it.
+    if ((time > motd_expiry || web_any()) && panel->Display)
         FO_Hud_HidePanel(panel->id);
 
     vector position = getPanelPosition(panel); //panel.Position;
